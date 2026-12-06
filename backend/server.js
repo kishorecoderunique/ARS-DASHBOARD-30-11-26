@@ -1,4 +1,3 @@
-
 const express = require('express');
 const cors = require('cors');
 const http = require('http');
@@ -22,8 +21,7 @@ app.use(express.json());
 // IN-MEMORY STORAGE
 // ============================================
 
-const sosData = []
-
+const sosData = [];
 
 const rescuers = [
   { id: 'rescuer_1', name: 'Rescuer One', phone: '555-0101' },
@@ -420,13 +418,23 @@ app.post('/assign', (req, res) => {
     });
   }
 
-  // Assign emergency
   sosEntry.assignedRescuer = rescuerId;
   sosEntry.status = 'ASSIGNED';
 
+  // Record the first assignment time only once.
+  if (!sosEntry.respondedAt) {
+    const responseAt = new Date();
+    const sosCreatedAt = new Date(sosEntry.timestamp).getTime();
+
+    sosEntry.respondedAt = responseAt.toISOString();
+    sosEntry.responseTimeSeconds =
+      Number.isFinite(sosCreatedAt) && responseAt.getTime() >= sosCreatedAt
+        ? Math.floor((responseAt.getTime() - sosCreatedAt) / 1000)
+        : null;
+  }
+
   io.emit('sosAssigned', sosEntry);
 
-  // Automatically update rescuer availability
   updateRescuerAvailability(rescuerId);
 
   res.json({
@@ -513,7 +521,6 @@ app.post('/resolve', (req, res) => {
 
   io.emit('sosResolved', sosEntry);
 
-  // Recheck remaining assignments before making rescuer ONLINE
   if (assignedRescuerId) {
     updateRescuerAvailability(assignedRescuerId);
   }
@@ -562,6 +569,9 @@ app.get('/history', (req, res) => {
             : assignedId || 'Not assigned',
           resolvedAt: entry.resolvedAt,
           duration,
+          responseTimeSeconds: Number.isFinite(entry.responseTimeSeconds)
+            ? entry.responseTimeSeconds
+            : null,
           message: entry.message,
           latitude: entry.latitude,
           longitude: entry.longitude,
@@ -617,7 +627,6 @@ app.post('/rescuer-location', (req, res) => {
   const cleanRescuerId = rescuerId.trim();
   const name = rescuerName || 'Unknown Rescuer';
 
-  // Register rescuer automatically
   let existingRescuer = rescuers.find(
     (rescuer) => rescuer.id === cleanRescuerId
   );
@@ -638,8 +647,6 @@ app.post('/rescuer-location', (req, res) => {
     existingRescuer.name = name;
   }
 
-  // Preserve BUSY status while active assignments exist.
-  // Do not let the frontend's periodic ONLINE update overwrite it.
   const activeAssignment = hasActiveAssignments(cleanRescuerId);
 
   const finalStatus = activeAssignment

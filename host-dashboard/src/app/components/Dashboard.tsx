@@ -14,7 +14,7 @@ import { AssignmentsView } from "./AssignmentsView";
 import { AnalyticsView } from "./AnalyticsView";
 import { SettingsView } from "./SettingsView";
 
-import { SOSAlert, Rescuer } from "../data";
+import { SOSAlert, Rescuer, HistoryLog } from "../data";
 import socket from "../../services/socket";
 
 const BACKEND_API = "http://localhost:5000";
@@ -31,6 +31,7 @@ export const Dashboard: FC = () => {
 
   const [alerts, setAlerts] = useState<SOSAlert[]>([]);
   const [rescuers, setRescuers] = useState<Rescuer[]>([]);
+  const [history, setHistory] = useState<HistoryLog[]>([]);
 
   const [selectedAlert, setSelectedAlert] = useState<SOSAlert | null>(null);
   const [locateRequest, setLocateRequest] = useState(0);
@@ -38,29 +39,39 @@ export const Dashboard: FC = () => {
   const [backendStatus, setBackendStatus] =
     useState<BackendStatus>("DISCONNECTED");
 
-  // New SOS notification
   const [notification, setNotification] =
     useState<SOSNotification | null>(null);
 
-  // Fetch SOS alerts and rescuer information
+  // ============================================
+  // FETCH DASHBOARD DATA
+  // ============================================
+
   useEffect(() => {
     let isMounted = true;
 
     const fetchDashboardData = async () => {
       try {
-        const [sosRes, rescuerRes, locationRes] = await Promise.all([
-          fetch(`${BACKEND_API}/sos`),
-          fetch(`${BACKEND_API}/rescuers`),
-          fetch(`${BACKEND_API}/rescuer-locations`),
-        ]);
+        const [sosRes, rescuerRes, locationRes, historyRes] =
+          await Promise.all([
+            fetch(`${BACKEND_API}/sos`),
+            fetch(`${BACKEND_API}/rescuers`),
+            fetch(`${BACKEND_API}/rescuer-locations`),
+            fetch(`${BACKEND_API}/history`),
+          ]);
 
-        if (!sosRes.ok || !rescuerRes.ok || !locationRes.ok) {
-          throw new Error("Backend API request failed");
+        if (
+          !sosRes.ok ||
+          !rescuerRes.ok ||
+          !locationRes.ok ||
+          !historyRes.ok
+        ) {
+          throw new Error("Dashboard API request failed");
         }
 
         const sosData = await sosRes.json();
         const rescuerData = await rescuerRes.json();
         const locationData = await locationRes.json();
+        const historyData = await historyRes.json();
 
         if (!isMounted) return;
 
@@ -69,7 +80,9 @@ export const Dashboard: FC = () => {
               const assignedRescuer =
                 sos.assignedRescuer || sos.assignedTo;
 
-              const rawStatus = String(sos.status || "").toUpperCase();
+              const rawStatus = String(
+                sos.status || ""
+              ).toUpperCase();
 
               const status: SOSAlert["status"] =
                 rawStatus === "RESOLVED"
@@ -133,7 +146,9 @@ export const Dashboard: FC = () => {
 
         setAlerts(formattedAlerts);
         setRescuers(formattedRescuers);
+        setHistory(Array.isArray(historyData) ? historyData : []);
         setBackendStatus("CONNECTED");
+
       } catch (error) {
         console.error("Dashboard fetch error:", error);
 
@@ -145,7 +160,10 @@ export const Dashboard: FC = () => {
 
     fetchDashboardData();
 
-    const refreshInterval = setInterval(fetchDashboardData, 5000);
+    const refreshInterval = setInterval(
+      fetchDashboardData,
+      10000
+    );
 
     return () => {
       isMounted = false;
@@ -153,7 +171,10 @@ export const Dashboard: FC = () => {
     };
   }, []);
 
-  // Real-time Socket.IO updates
+  // ============================================
+  // REAL-TIME SOCKET.IO UPDATES
+  // ============================================
+
   useEffect(() => {
     const handleNewSOS = (sosData: any) => {
       const newAlert: SOSAlert = {
@@ -183,7 +204,6 @@ export const Dashboard: FC = () => {
         return [newAlert, ...previous];
       });
 
-      // Show notification only for a new SOS
       setNotification((previous) => {
         if (previous?.id === String(sosData.id)) {
           return previous;
@@ -191,7 +211,9 @@ export const Dashboard: FC = () => {
 
         return {
           id: String(sosData.id),
-          message: sosData.message || "A new emergency has been reported.",
+          message:
+            sosData.message ||
+            "A new emergency has been reported.",
         };
       });
     };
@@ -230,7 +252,10 @@ export const Dashboard: FC = () => {
     };
   }, []);
 
-  // Open the new emergency
+  // ============================================
+  // OPEN NEW EMERGENCY NOTIFICATION
+  // ============================================
+
   const handleViewNotification = () => {
     if (!notification) return;
 
@@ -246,7 +271,10 @@ export const Dashboard: FC = () => {
     setNotification(null);
   };
 
-  // Assign an emergency through the backend
+  // ============================================
+  // ASSIGN EMERGENCY
+  // ============================================
+
   const handleAssign = async (
     alertId: string,
     rescuerId: string
@@ -286,8 +314,10 @@ export const Dashboard: FC = () => {
       setSelectedAlert(null);
 
       window.alert("Rescuer assigned successfully!");
+
     } catch (error) {
       console.error("Assignment error:", error);
+
       window.alert(
         error instanceof Error
           ? error.message
@@ -296,7 +326,10 @@ export const Dashboard: FC = () => {
     }
   };
 
-  // Resolve an emergency through the backend
+  // ============================================
+  // RESOLVE EMERGENCY
+  // ============================================
+
   const handleResolve = async (alertId: string) => {
     try {
       const response = await fetch(`${BACKEND_API}/resolve`, {
@@ -333,8 +366,10 @@ export const Dashboard: FC = () => {
       );
 
       window.alert("Emergency resolved successfully!");
+
     } catch (error) {
       console.error("Resolve error:", error);
+
       window.alert(
         error instanceof Error
           ? error.message
@@ -343,7 +378,20 @@ export const Dashboard: FC = () => {
     }
   };
 
-  // Dashboard tab content
+  // ============================================
+  // ACTIVE EMERGENCY COUNT
+  // ============================================
+
+  const activeAlertCount = alerts.filter(
+    (alert) =>
+      alert.status === "ACTIVE" ||
+      alert.status === "ASSIGNED"
+  ).length;
+
+  // ============================================
+  // DASHBOARD CONTENT
+  // ============================================
+
   const renderContent = () => {
     switch (activeTab) {
       case "Dashboard":
@@ -357,7 +405,11 @@ export const Dashboard: FC = () => {
                 locateRequest={locateRequest}
               />
 
-              <BottomAnalytics />
+              <BottomAnalytics
+                alerts={alerts}
+                rescuers={rescuers}
+                history={history}
+              />
             </main>
 
             <RightPanel
@@ -412,7 +464,11 @@ export const Dashboard: FC = () => {
         );
 
       case "Settings":
-        return <SettingsView backendStatus={backendStatus} />;
+        return (
+          <SettingsView
+            backendStatus={backendStatus}
+          />
+        );
 
       default:
         return (
@@ -425,27 +481,34 @@ export const Dashboard: FC = () => {
     }
   };
 
+  // ============================================
+  // MAIN DASHBOARD UI
+  // ============================================
+
   return (
     <div className="flex h-screen bg-[#060913] text-slate-200 overflow-hidden font-sans">
+
       <Sidebar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        activeAlertCount={activeAlertCount}
       />
 
       <div className="flex-1 flex flex-col relative min-w-0">
         <TopHeader />
-
         {renderContent()}
       </div>
 
-      {/* New SOS Notification */}
+      {/* NEW SOS NOTIFICATION */}
       {notification && (
         <div className="fixed top-5 right-5 z-[9999] w-[340px] max-w-[calc(100vw-32px)]">
           <div className="rounded-xl border border-red-500/40 bg-[#15121a] shadow-2xl shadow-red-950/40 overflow-hidden">
+
             <div className="h-1 bg-red-500" />
 
             <div className="p-4">
               <div className="flex items-start gap-3">
+
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-400">
                   <span className="text-xl">!</span>
                 </div>
@@ -485,6 +548,7 @@ export const Dashboard: FC = () => {
           </div>
         </div>
       )}
+
     </div>
   );
 };

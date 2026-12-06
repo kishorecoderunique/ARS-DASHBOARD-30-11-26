@@ -35,22 +35,33 @@ const mapContainerStyle = {
   height: "100%",
 };
 
-// Tamil Nadu initial map position
+// Initial map position: Tamil Nadu
 const tamilNaduCenter = {
   lat: 11.1271,
   lng: 78.6569,
 };
 
+// IMPORTANT:
+// Do not access the runtime google.maps object here.
+// Google Maps API has not loaded yet at module initialization.
 const mapOptions: google.maps.MapOptions = {
   clickableIcons: false,
   fullscreenControl: false,
   gestureHandling: "greedy",
-  mapTypeControl: false,
-  mapTypeId: "satellite",
-  streetViewControl: false,
+
+  mapTypeControl: true,
+  mapTypeControlOptions: {
+    mapTypeIds: ["roadmap", "hybrid"],
+  },
+
+  // Satellite imagery + Google Maps labels
+  mapTypeId: "hybrid",
+
+  streetViewControl: true,
   zoomControl: true,
+
   minZoom: 5,
-  maxZoom: 20,
+  maxZoom: 21,
   tilt: 0,
 };
 
@@ -63,6 +74,7 @@ const isValidLocation = (lat: number, lng: number) =>
   lng <= 180 &&
   !(lat === 0 && lng === 0);
 
+// This function is called only after Google Maps has loaded.
 const getAlertMarkerIcon = (
   status: SOSAlert["status"]
 ): google.maps.Symbol => {
@@ -105,23 +117,30 @@ function MapSectionCanvas({
   const [loadingAddress, setLoadingAddress] =
     useState<string | null>(null);
 
+  // Handle Google Maps loading errors
   useEffect(() => {
     if (!loadError) return;
 
-    console.error("[ARS Map] Google Maps failed to load.", loadError);
+    console.error(
+      "[ARS Map] Google Maps failed to load.",
+      loadError
+    );
 
     onMapError(
       "Google Maps could not be loaded. Check API key, billing and Maps JavaScript API access."
     );
   }, [loadError, onMapError]);
 
+  // Handle Google Maps authorization failures
   useEffect(() => {
     if (!isLoaded) return;
 
     const previousAuthFailure = window.gm_authFailure;
 
     const handleAuthFailure = () => {
-      console.error("[ARS Map] Google Maps authorization failed.");
+      console.error(
+        "[ARS Map] Google Maps authorization failed."
+      );
 
       onMapError(
         "Google Maps authorization failed. Check API key, billing and API restrictions."
@@ -137,7 +156,7 @@ function MapSectionCanvas({
     };
   }, [isLoaded, onMapError]);
 
-  // Focus selected emergency immediately
+  // Focus selected emergency
   useEffect(() => {
     if (!map || !selectedAlert) return;
 
@@ -158,7 +177,7 @@ function MapSectionCanvas({
     map.setZoom(17);
   }, [map, selectedAlert, locateRequest]);
 
-  // Convert GPS coordinates into a readable address
+  // Convert GPS coordinates into readable address
   const getVictimAddress = (
     alertId: string,
     lat: number,
@@ -186,13 +205,13 @@ function MapSectionCanvas({
         ) {
           setAddresses((previous) => ({
             ...previous,
-            [alertId]: "Address unavailable. GPS coordinates are available.",
+            [alertId]:
+              "Address unavailable. GPS coordinates are available.",
           }));
           return;
         }
 
         const result = results[0];
-
         const components = result.address_components;
 
         const getComponent = (type: string) =>
@@ -202,6 +221,7 @@ function MapSectionCanvas({
 
         const houseNumber = getComponent("street_number");
         const street = getComponent("route");
+
         const area =
           getComponent("sublocality_level_1") ||
           getComponent("sublocality") ||
@@ -242,13 +262,16 @@ function MapSectionCanvas({
     );
   };
 
+  // Handle SOS marker click
   const handleSOSMarkerClick = (alert: SOSAlert) => {
     const position = {
       lat: alert.lat,
       lng: alert.lng,
     };
 
-    if (!isValidLocation(position.lat, position.lng)) {
+    if (
+      !isValidLocation(position.lat, position.lng)
+    ) {
       return;
     }
 
@@ -257,11 +280,9 @@ function MapSectionCanvas({
       id: alert.id,
     });
 
-    // Fast focus and zoom
     map?.panTo(position);
     map?.setZoom(17);
 
-    // Fetch address
     getVictimAddress(
       alert.id,
       position.lat,
@@ -269,7 +290,7 @@ function MapSectionCanvas({
     );
   };
 
-  // Create navigation URL from the nearest available rescuer location
+  // Google Maps navigation URL
   const getNavigationUrl = (alert: SOSAlert) => {
     const availableRescuer = rescuers.find(
       (rescuer) =>
@@ -294,10 +315,20 @@ function MapSectionCanvas({
     )}&travelmode=driving`;
   };
 
-  if (loadError) return null;
+  if (loadError) {
+    return (
+      <MapMessage>
+        Google Maps failed to load. Check your API key.
+      </MapMessage>
+    );
+  }
 
   if (!isLoaded) {
-    return <MapMessage>Loading Satellite Map...</MapMessage>;
+    return (
+      <MapMessage>
+        Loading Satellite Map...
+      </MapMessage>
+    );
   }
 
   return (
@@ -308,11 +339,13 @@ function MapSectionCanvas({
       options={mapOptions}
       onLoad={(loadedMap) => {
         setMap(loadedMap);
-        loadedMap.setMapTypeId("satellite");
+
+        // Default view: Satellite + labels
+        loadedMap.setMapTypeId("hybrid");
       }}
       onUnmount={() => setMap(null)}
     >
-      {/* SOS locations */}
+      {/* SOS LOCATIONS */}
       {alerts.map((alert) => {
         if (
           !isValidLocation(alert.lat, alert.lng)
@@ -335,13 +368,17 @@ function MapSectionCanvas({
               position={position}
               icon={getAlertMarkerIcon(alert.status)}
               title={`SOS: ${alert.id}`}
-              onClick={() => handleSOSMarkerClick(alert)}
+              onClick={() =>
+                handleSOSMarkerClick(alert)
+              }
             />
 
             {infoWindowIsOpen && (
               <InfoWindowF
                 position={position}
-                onCloseClick={() => setOpenInfoWindow(null)}
+                onCloseClick={() =>
+                  setOpenInfoWindow(null)
+                }
               >
                 <div className="max-w-[260px] p-1 text-slate-900">
                   <h3 className="font-bold text-base">
@@ -393,7 +430,7 @@ function MapSectionCanvas({
         );
       })}
 
-      {/* Rescuer live locations */}
+      {/* RESCUER LIVE LOCATIONS */}
       {rescuers.map((rescuer) => {
         if (
           !isValidLocation(
@@ -432,7 +469,9 @@ function MapSectionCanvas({
             {infoWindowIsOpen && (
               <InfoWindowF
                 position={position}
-                onCloseClick={() => setOpenInfoWindow(null)}
+                onCloseClick={() =>
+                  setOpenInfoWindow(null)
+                }
               >
                 <div className="p-1 text-slate-900">
                   <h3 className="font-bold">
@@ -455,6 +494,7 @@ function MapSectionCanvas({
   );
 }
 
+// Loading / error message
 function MapMessage({
   children,
 }: {
@@ -470,6 +510,7 @@ function MapMessage({
   );
 }
 
+// Main Map Section
 export const MapSection: FC<MapSectionProps> = (props) => {
   const [mapError, setMapError] =
     useState<string | null>(null);
@@ -483,7 +524,9 @@ export const MapSection: FC<MapSectionProps> = (props) => {
       return;
     }
 
-    console.error("[ARS Map] Google Maps API key is missing.");
+    console.error(
+      "[ARS Map] Google Maps API key is missing."
+    );
 
     setMapError(
       "Google Maps API key is not configured. Add VITE_GOOGLE_MAPS_API_KEY to host-dashboard/.env.local and restart Vite."
@@ -497,7 +540,9 @@ export const MapSection: FC<MapSectionProps> = (props) => {
           Google Maps API key is not configured.
         </MapMessage>
       ) : mapError ? (
-        <MapMessage>{mapError}</MapMessage>
+        <MapMessage>
+          {mapError}
+        </MapMessage>
       ) : (
         <MapSectionCanvas
           {...props}

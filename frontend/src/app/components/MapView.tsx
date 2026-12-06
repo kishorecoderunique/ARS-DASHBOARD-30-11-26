@@ -1,7 +1,13 @@
-import React from 'react';
-import { SOSAlert } from '../data/mockData';
-import { motion, AnimatePresence } from 'motion/react';
-import { MapPin } from 'lucide-react';
+
+import React, { useMemo, useRef, useEffect } from "react";
+import {
+  GoogleMap,
+  LoadScript,
+  MarkerF,
+  InfoWindowF,
+} from "@react-google-maps/api";
+
+import { SOSAlert } from "../data/mockData";
 
 interface MapViewProps {
   alerts: SOSAlert[];
@@ -9,97 +15,228 @@ interface MapViewProps {
   onMarkerClick: (id: string) => void;
 }
 
-export function MapView({ alerts, activeAlertId, onMarkerClick }: MapViewProps) {
-  
-  const getMarkerColor = (priority: string, status: string) => {
-    if (status === 'Resolved') return 'bg-slate-500';
+const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+
+const containerStyle = {
+  width: "100%",
+  height: "100%",
+};
+
+// Default map center
+const defaultCenter = {
+  lat: 12.9165,
+  lng: 80.1325,
+};
+
+// Force Google Maps Hybrid Satellite View
+const mapOptions: google.maps.MapOptions = {
+  mapTypeId: google.maps.MapTypeId.HYBRID,
+
+  mapTypeControl: true,
+  streetViewControl: false,
+  fullscreenControl: true,
+  zoomControl: true,
+
+  clickableIcons: true,
+  gestureHandling: "greedy",
+
+  mapTypeControlOptions: {
+    style: google.maps.MapTypeControlStyle.HORIZONTAL_BAR,
+    position: google.maps.ControlPosition.TOP_RIGHT,
+  },
+
+  fullscreenControlOptions: {
+    position: google.maps.ControlPosition.RIGHT_CENTER,
+  },
+
+  zoomControlOptions: {
+    position: google.maps.ControlPosition.RIGHT_CENTER,
+  },
+};
+
+export function MapView({
+  alerts,
+  activeAlertId,
+  onMarkerClick,
+}: MapViewProps) {
+  const mapRef = useRef<google.maps.Map | null>(null);
+
+  // Find selected emergency
+  const activeAlert = alerts.find(
+    (alert) => alert.id === activeAlertId
+  );
+
+  // Get selected emergency coordinates
+  const activePosition = useMemo(() => {
+    if (!activeAlert) return null;
+
+    const lat = Number(activeAlert.location.lat);
+    const lng = Number(activeAlert.location.lng);
+
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lng) > 180
+    ) {
+      return null;
+    }
+
+    return { lat, lng };
+  }, [activeAlert]);
+
+  // Automatically move map to selected SOS
+  useEffect(() => {
+    if (mapRef.current && activePosition) {
+      mapRef.current.panTo(activePosition);
+      mapRef.current.setZoom(15);
+    }
+  }, [activePosition]);
+
+  // Marker colors based on emergency priority
+  const getMarkerColor = (
+    priority: string,
+    status: string
+  ) => {
+    if (status === "Resolved") return "#64748b";
+
     switch (priority) {
-      case 'High': return 'bg-red-500';
-      case 'Medium': return 'bg-amber-500';
-      case 'Low': return 'bg-emerald-500';
-      default: return 'bg-blue-500';
+      case "High":
+        return "#ef4444";
+
+      case "Medium":
+        return "#f59e0b";
+
+      case "Low":
+        return "#10b981";
+
+      default:
+        return "#3b82f6";
     }
   };
 
-  const getRingColor = (priority: string) => {
-    switch (priority) {
-      case 'High': return 'border-red-500';
-      case 'Medium': return 'border-amber-500';
-      case 'Low': return 'border-emerald-500';
-      default: return 'border-blue-500';
-    }
-  };
+  // Missing API key check
+  if (!API_KEY) {
+    return (
+      <div className="relative w-full h-full flex items-center justify-center bg-slate-900 rounded-2xl text-white">
+        <p className="text-red-400 font-semibold">
+          Google Maps API key is not configured.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="relative w-full h-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-800 shadow-inner">
-      {/* Map Background Image (Simulated Map) */}
-      <div 
-        className="absolute inset-0 opacity-40 mix-blend-luminosity bg-cover bg-center"
-        style={{ 
-          backgroundImage: 'url("https://images.unsplash.com/photo-1629044932273-259127aec85b?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxkYXJrJTIwY2l0eSUyMG1hcCUyMHRvcCUyMGRvd24lMjB2aWV3fGVufDF8fHx8MTc3NzgxNjcyM3ww&ixlib=rb-4.1.0&q=80&w=1080")',
-          filter: 'grayscale(80%) contrast(120%) brightness(80%)'
-        }}
-      />
-      
-      {/* Grid Overlay for technical feel */}
-      <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:40px_40px] pointer-events-none" />
 
-      {/* Markers */}
-      <AnimatePresence>
-        {alerts.map((alert) => {
-          const isActive = activeAlertId === alert.id;
-          const isResolved = alert.status === 'Resolved';
-          
-          // Map lat/lng to percentage based coordinates for our visual map
-          const top = `${alert.location.lat}%`;
-          const left = `${alert.location.lng}%`;
+      <LoadScript
+        googleMapsApiKey={API_KEY}
+        loadingElement={
+          <div className="w-full h-full flex items-center justify-center bg-slate-900 text-white">
+            Loading satellite map...
+          </div>
+        }
+      >
 
-          return (
-            <motion.div
-              key={alert.id}
-              initial={{ scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0, opacity: 0 }}
-              className="absolute transform -translate-x-1/2 -translate-y-1/2"
-              style={{ top, left, zIndex: isActive ? 50 : 10 }}
-            >
-              <button
+        <GoogleMap
+          mapContainerStyle={containerStyle}
+          center={defaultCenter}
+          zoom={11}
+          options={mapOptions}
+          onLoad={(map) => {
+            mapRef.current = map;
+
+            // Explicitly activate Hybrid view
+            map.setMapTypeId(
+              google.maps.MapTypeId.HYBRID
+            );
+          }}
+          onUnmount={() => {
+            mapRef.current = null;
+          }}
+        >
+
+          {/* SOS MARKERS */}
+          {alerts.map((alert) => {
+            const lat = Number(alert.location.lat);
+            const lng = Number(alert.location.lng);
+
+            if (
+              !Number.isFinite(lat) ||
+              !Number.isFinite(lng) ||
+              Math.abs(lat) > 90 ||
+              Math.abs(lng) > 180
+            ) {
+              return null;
+            }
+
+            const isActive =
+              activeAlertId === alert.id;
+
+            const isResolved =
+              alert.status === "Resolved";
+
+            const markerColor = getMarkerColor(
+              alert.priority,
+              alert.status
+            );
+
+            return (
+              <MarkerF
+                key={alert.id}
+                position={{ lat, lng }}
                 onClick={() => onMarkerClick(alert.id)}
-                className="relative group flex flex-col items-center justify-center outline-none"
+                opacity={isResolved ? 0.6 : 1}
+                zIndex={isActive ? 100 : 10}
+                icon={{
+                  path: google.maps.SymbolPath.CIRCLE,
+                  fillColor: markerColor,
+                  fillOpacity: 1,
+                  strokeColor: "#ffffff",
+                  strokeWeight: isActive ? 4 : 2,
+                  scale: isActive ? 11 : 8,
+                }}
+              />
+            );
+          })}
+
+          {/* SELECTED SOS INFORMATION */}
+          {activeAlert && activePosition && (
+            <InfoWindowF
+              position={activePosition}
+              onCloseClick={() => {
+                onMarkerClick(activeAlert.id);
+              }}
+            >
+              <div
+                style={{
+                  minWidth: "160px",
+                  color: "#111827",
+                  padding: "4px",
+                }}
               >
-                {/* Ping Animation for High Priority Unresolved */}
-                {alert.priority === 'High' && !isResolved && (
-                  <span className="absolute flex h-8 w-8 -top-2.5 -left-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                  </span>
-                )}
+                <strong>
+                  Emergency: {activeAlert.id}
+                </strong>
 
-                {/* Main Marker */}
-                <div className={`
-                  relative flex items-center justify-center w-6 h-6 rounded-full shadow-lg transition-all duration-300
-                  ${getMarkerColor(alert.priority, alert.status)}
-                  ${isActive ? 'scale-125 ring-4 ring-offset-2 ring-offset-slate-900 ' + getRingColor(alert.priority) : 'hover:scale-110'}
-                  ${isResolved ? 'opacity-60 grayscale' : 'opacity-100'}
-                `}>
-                  <MapPin className="w-3.5 h-3.5 text-white" />
-                </div>
+                <p style={{ margin: "6px 0" }}>
+                  Priority: {activeAlert.priority}
+                </p>
 
-                {/* Tooltip / Label */}
-                {isActive && (
-                  <motion.div 
-                    initial={{ opacity: 0, y: 5 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="absolute top-8 left-1/2 transform -translate-x-1/2 bg-slate-800 text-white text-xs py-1 px-2 rounded border border-slate-700 shadow-xl whitespace-nowrap z-50 pointer-events-none"
-                  >
-                    <div className="font-semibold">{alert.id}</div>
-                    <div className="text-slate-400 text-[10px]">{alert.location.address}</div>
-                  </motion.div>
-                )}
-              </button>
-            </motion.div>
-          );
-        })}
-      </AnimatePresence>
+                <p style={{ margin: "6px 0" }}>
+                  Status: {activeAlert.status}
+                </p>
+
+                <p style={{ margin: "6px 0" }}>
+                  {activeAlert.location.address}
+                </p>
+              </div>
+            </InfoWindowF>
+          )}
+
+        </GoogleMap>
+
+      </LoadScript>
     </div>
   );
 }

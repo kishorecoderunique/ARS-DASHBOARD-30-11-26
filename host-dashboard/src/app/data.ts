@@ -25,4 +25,5 @@ export type HistoryLog = {
   rescuerName: string;
   resolvedAt: string;
   duration: string;
+  responseTimeSeconds?: number | null;
 };
