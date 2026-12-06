@@ -1,3 +1,4 @@
+
 import { BackendSOSData, SOSAlert } from '../data/mockData';
 import { transformBackendData } from '../utils/sosUtils';
 
@@ -11,23 +12,23 @@ export interface Rescuer {
   phone: string;
 }
 
+export type AssignmentResponse = 'ACCEPT' | 'REJECT';
+
 /**
  * WebSocket connection for real-time SOS alerts
  */
 export class SOSWebSocket {
   private ws: WebSocket | null = null;
   private reconnectInterval: number = 5000;
-  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private onMessageCallback: ((alert: SOSAlert) => void) | null = null;
-  private onStatusChangeCallback: ((status: 'connected' | 'disconnected' | 'error') => void) | null = null;
+  private onStatusChangeCallback:
+    ((status: 'connected' | 'disconnected' | 'error') => void) | null = null;
 
   constructor() {
     this.connect();
   }
 
-  /**
-   * Establish WebSocket connection
-   */
   private connect() {
     try {
       this.ws = new WebSocket(`${WS_BASE_URL}/sos-feed`);
@@ -41,12 +42,15 @@ export class SOSWebSocket {
       this.ws.onmessage = async (event) => {
         try {
           const backendData: BackendSOSData = JSON.parse(event.data);
-
-          // Generate unique ID (you may receive this from backend)
           const id = `SOS-${Date.now()}`;
 
-          // Transform backend data to frontend format
-          const alert = await transformBackendData(backendData, id, 'Pending', false, true);
+          const alert = await transformBackendData(
+            backendData,
+            id,
+            'Pending',
+            false,
+            true
+          );
 
           this.onMessageCallback?.(alert);
         } catch (error) {
@@ -70,9 +74,6 @@ export class SOSWebSocket {
     }
   }
 
-  /**
-   * Schedule reconnection attempt
-   */
   private scheduleReconnect() {
     if (this.reconnectTimer) return;
 
@@ -82,9 +83,6 @@ export class SOSWebSocket {
     }, this.reconnectInterval);
   }
 
-  /**
-   * Clear reconnection timer
-   */
   private clearReconnectTimer() {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -92,25 +90,19 @@ export class SOSWebSocket {
     }
   }
 
-  /**
-   * Register callback for new messages
-   */
   onMessage(callback: (alert: SOSAlert) => void) {
     this.onMessageCallback = callback;
   }
 
-  /**
-   * Register callback for connection status changes
-   */
-  onStatusChange(callback: (status: 'connected' | 'disconnected' | 'error') => void) {
+  onStatusChange(
+    callback: (status: 'connected' | 'disconnected' | 'error') => void
+  ) {
     this.onStatusChangeCallback = callback;
   }
 
-  /**
-   * Close WebSocket connection
-   */
   disconnect() {
     this.clearReconnectTimer();
+
     if (this.ws) {
       this.ws.close();
       this.ws = null;
@@ -122,9 +114,6 @@ export class SOSWebSocket {
  * REST API calls for SOS management
  */
 
-/**
- * Fetch all active SOS alerts
- */
 export async function fetchActiveAlerts(): Promise<SOSAlert[]> {
   try {
     const response = await fetch(`${API_BASE_URL}/alerts/active`);
@@ -132,23 +121,23 @@ export async function fetchActiveAlerts(): Promise<SOSAlert[]> {
 
     const backendAlerts: BackendSOSData[] = await response.json();
 
-    // Transform all backend data to frontend format
-    const transformedAlerts = await Promise.all(
+    return await Promise.all(
       backendAlerts.map((data, index) =>
-        transformBackendData(data, `SOS-${Date.now()}-${index}`, 'Pending', false, false)
+        transformBackendData(
+          data,
+          `SOS-${Date.now()}-${index}`,
+          'Pending',
+          false,
+          false
+        )
       )
     );
-
-    return transformedAlerts;
   } catch (error) {
     console.error('Error fetching active alerts:', error);
     return [];
   }
 }
 
-/**
- * Fetch alert history (resolved alerts)
- */
 export async function fetchAlertHistory(): Promise<SOSAlert[]> {
   try {
     const response = await fetch(`${API_BASE_URL}/alerts/history`);
@@ -156,22 +145,23 @@ export async function fetchAlertHistory(): Promise<SOSAlert[]> {
 
     const backendAlerts: BackendSOSData[] = await response.json();
 
-    const transformedAlerts = await Promise.all(
+    return await Promise.all(
       backendAlerts.map((data, index) =>
-        transformBackendData(data, `SOS-${Date.now()}-${index}`, 'Resolved', false, false)
+        transformBackendData(
+          data,
+          `SOS-${Date.now()}-${index}`,
+          'Resolved',
+          false,
+          false
+        )
       )
     );
-
-    return transformedAlerts;
   } catch (error) {
     console.error('Error fetching alert history:', error);
     return [];
   }
 }
 
-/**
- * Update SOS alert status
- */
 export async function updateAlertStatus(
   alertId: string,
   newStatus: SOSAlert['status'],
@@ -198,9 +188,13 @@ export async function updateAlertStatus(
 }
 
 /**
- * Assign alert to rescuer
+ * Admin sends an assignment request to a rescuer.
+ * This does NOT make the rescuer BUSY.
  */
-export async function assignAlert(alertId: string, rescuerId: string): Promise<boolean> {
+export async function assignAlert(
+  alertId: string,
+  rescuerId: string
+): Promise<boolean> {
   try {
     const response = await fetch(`${API_BASE_URL}/assign`, {
       method: 'POST',
@@ -213,9 +207,50 @@ export async function assignAlert(alertId: string, rescuerId: string): Promise<b
       }),
     });
 
-    return response.ok;
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      console.error('Assignment request failed:', errorData);
+      return false;
+    }
+
+    return true;
   } catch (error) {
     console.error('Error assigning alert:', error);
+    return false;
+  }
+}
+
+/**
+ * Rescuer accepts or rejects an assignment request.
+ */
+export async function respondToAssignment(
+  sosId: string,
+  rescuerId: string,
+  responseType: AssignmentResponse
+): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/assignment-response`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        sosId,
+        rescuerId,
+        response: responseType,
+      }),
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      console.error('Assignment response failed:', errorData);
+      return false;
+    }
+
+    console.log(`Assignment ${responseType.toLowerCase()} successful`);
+    return true;
+  } catch (error) {
+    console.error('Error responding to assignment:', error);
     return false;
   }
 }
@@ -242,7 +277,11 @@ export async function resolveAlert(alertId: string): Promise<boolean> {
 export async function fetchSOSData(): Promise<BackendSOSData[]> {
   try {
     const response = await fetch(`${API_BASE_URL}/sos`);
-    if (!response.ok) throw new Error('Failed to fetch SOS data');
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch SOS data');
+    }
+
     return await response.json();
   } catch (error) {
     console.error('Error fetching SOS data:', error);
@@ -253,7 +292,11 @@ export async function fetchSOSData(): Promise<BackendSOSData[]> {
 export async function fetchRescuers(): Promise<Rescuer[]> {
   try {
     const response = await fetch(`${API_BASE_URL}/rescuers`);
-    if (!response.ok) throw new Error('Failed to fetch rescuers');
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch rescuers');
+    }
+
     return await response.json();
   } catch (error) {
     console.error('Error fetching rescuers:', error);
@@ -261,10 +304,10 @@ export async function fetchRescuers(): Promise<Rescuer[]> {
   }
 }
 
-/**
- * Authenticate rescuer
- */
-export async function authenticateRescuer(name: string, phone: string): Promise<boolean> {
+export async function authenticateRescuer(
+  name: string,
+  phone: string
+): Promise<boolean> {
   try {
     const response = await fetch(`${API_BASE_URL}/auth/login`, {
       method: 'POST',

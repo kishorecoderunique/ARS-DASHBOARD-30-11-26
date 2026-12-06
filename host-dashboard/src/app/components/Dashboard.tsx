@@ -21,6 +21,17 @@ const BACKEND_API = "http://localhost:5000";
 
 type BackendStatus = "CONNECTED" | "DISCONNECTED";
 
+type AssignmentState =
+  | "NONE"
+  | "REQUEST_SENT"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "RESOLVED";
+
+type AlertWithAssignment = SOSAlert & {
+  assignmentStatus?: AssignmentState;
+};
+
 interface SOSNotification {
   id: string;
   message: string;
@@ -77,21 +88,36 @@ export const Dashboard: FC = () => {
 
         const formattedAlerts: SOSAlert[] = Array.isArray(sosData)
           ? sosData.map((sos: any) => {
-              const assignedRescuer =
-                sos.assignedRescuer || sos.assignedTo;
-
               const rawStatus = String(
                 sos.status || ""
               ).toUpperCase();
 
+              let assignmentStatus: AssignmentState =
+                String(sos.assignmentStatus || "NONE").toUpperCase() as AssignmentState;
+
+              // Support older backend records
+              if (
+                assignmentStatus === "NONE" &&
+                rawStatus === "ASSIGNED"
+              ) {
+                assignmentStatus = "ACCEPTED";
+              }
+
+              if (rawStatus === "RESOLVED") {
+                assignmentStatus = "RESOLVED";
+              }
+
+              const assignedRescuer =
+                sos.assignedRescuer || sos.assignedTo;
+
               const status: SOSAlert["status"] =
-                rawStatus === "RESOLVED"
+                assignmentStatus === "RESOLVED"
                   ? "RESOLVED"
-                  : assignedRescuer || rawStatus === "ASSIGNED"
+                  : assignmentStatus === "ACCEPTED"
                   ? "ASSIGNED"
                   : "ACTIVE";
 
-              return {
+              const formattedAlert = {
                 id: sos.id,
                 victimName: "Emergency Victim",
                 message: sos.message,
@@ -106,8 +132,15 @@ export const Dashboard: FC = () => {
                     ? "HIGH"
                     : "MEDIUM",
                 status,
-                assignedTo: assignedRescuer,
+                assignedTo:
+                  assignmentStatus === "REQUEST_SENT" ||
+                  assignmentStatus === "ACCEPTED"
+                    ? assignedRescuer
+                    : undefined,
+                assignmentStatus,
               };
+
+              return formattedAlert as SOSAlert;
             })
           : [];
 
@@ -162,7 +195,7 @@ export const Dashboard: FC = () => {
 
     const refreshInterval = setInterval(
       fetchDashboardData,
-      10000
+      5000
     );
 
     return () => {
@@ -177,7 +210,7 @@ export const Dashboard: FC = () => {
 
   useEffect(() => {
     const handleNewSOS = (sosData: any) => {
-      const newAlert: SOSAlert = {
+      const newAlert = {
         id: sosData.id,
         victimName: "Emergency Victim",
         message: sosData.message,
@@ -191,8 +224,9 @@ export const Dashboard: FC = () => {
             : sosData.battery <= 50
             ? "HIGH"
             : "MEDIUM",
-        status: "ACTIVE",
-      };
+        status: "ACTIVE" as SOSAlert["status"],
+        assignmentStatus: "NONE" as AssignmentState,
+      } as SOSAlert;
 
       setAlerts((previous) => {
         const alreadyExists = previous.some(
@@ -272,7 +306,7 @@ export const Dashboard: FC = () => {
   };
 
   // ============================================
-  // ASSIGN EMERGENCY
+  // ASSIGN EMERGENCY - REQUEST SENT
   // ============================================
 
   const handleAssign = async (
@@ -295,25 +329,30 @@ export const Dashboard: FC = () => {
 
       if (!response.ok || !result.success) {
         throw new Error(
-          result.message || "Unable to assign rescuer"
+          result.message || "Unable to send assignment request"
         );
       }
 
+      // IMPORTANT:
+      // Dispatch means REQUEST_SENT, NOT ACCEPTED or RESOLVED.
       setAlerts((previous) =>
         previous.map((alert) =>
           alert.id === alertId
-            ? {
+            ? ({
                 ...alert,
-                status: "ASSIGNED",
+                status: "ACTIVE",
                 assignedTo: rescuerId,
-              }
+                assignmentStatus: "REQUEST_SENT",
+              } as SOSAlert)
             : alert
         )
       );
 
       setSelectedAlert(null);
 
-      window.alert("Rescuer assigned successfully!");
+      window.alert(
+        "Assignment request sent successfully! Waiting for rescuer response."
+      );
 
     } catch (error) {
       console.error("Assignment error:", error);
@@ -321,7 +360,7 @@ export const Dashboard: FC = () => {
       window.alert(
         error instanceof Error
           ? error.message
-          : "Failed to assign rescuer"
+          : "Failed to send assignment request"
       );
     }
   };
@@ -353,10 +392,11 @@ export const Dashboard: FC = () => {
       setAlerts((previous) =>
         previous.map((alert) =>
           alert.id === alertId
-            ? {
+            ? ({
                 ...alert,
                 status: "RESOLVED",
-              }
+                assignmentStatus: "RESOLVED" as any,
+              } as SOSAlert)
             : alert
         )
       );

@@ -1,3 +1,10 @@
+
+export type AssignmentStatus =
+  | "NONE"
+  | "REQUEST_SENT"
+  | "ACCEPTED"
+  | "REJECTED";
+
 export type SOSAlert = {
   id: string;
   victimName: string;
@@ -8,7 +15,9 @@ export type SOSAlert = {
   lng: number;
   severity: "CRITICAL" | "HIGH" | "MEDIUM";
   status: "ACTIVE" | "ASSIGNED" | "RESOLVED";
+  assignmentStatus?: AssignmentStatus;
   assignedTo?: string;
+  rejectedBy?: string;
 };
 
 export type Rescuer = {

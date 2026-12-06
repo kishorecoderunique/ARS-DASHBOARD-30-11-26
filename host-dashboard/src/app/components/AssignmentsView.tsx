@@ -9,7 +9,20 @@ import {
   CheckCircle,
   MapPin,
   Navigation,
+  Send,
+  XCircle,
 } from "lucide-react";
+
+type AssignmentState =
+  | "NONE"
+  | "REQUEST_SENT"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "RESOLVED";
+
+type AlertWithAssignment = SOSAlert & {
+  assignmentStatus?: AssignmentState;
+};
 
 interface AssignmentsViewProps {
   alerts: SOSAlert[];
@@ -17,7 +30,6 @@ interface AssignmentsViewProps {
   onAssign: (alertId: string, rescuerId: string) => void;
 }
 
-// Validate GPS coordinates
 const isValidLocation = (lat: number, lng: number) => {
   return (
     Number.isFinite(lat) &&
@@ -29,7 +41,6 @@ const isValidLocation = (lat: number, lng: number) => {
   );
 };
 
-// Calculate distance using Haversine formula
 const calculateDistance = (
   lat1: number,
   lon1: number,
@@ -37,7 +48,6 @@ const calculateDistance = (
   lon2: number
 ) => {
   const R = 6371;
-
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
 
@@ -52,28 +62,57 @@ const calculateDistance = (
   return R * c;
 };
 
+const getAssignmentStatus = (alert: SOSAlert): AssignmentState => {
+  const assignmentStatus = (alert as AlertWithAssignment).assignmentStatus;
+
+  if (assignmentStatus) {
+    return assignmentStatus;
+  }
+
+  // Backward compatibility with older backend data
+  if (alert.status === "ASSIGNED") {
+    return "ACCEPTED";
+  }
+
+  if (alert.status === "RESOLVED") {
+    return "RESOLVED";
+  }
+
+  return "NONE";
+};
+
 export const AssignmentsView: FC<AssignmentsViewProps> = ({
   alerts,
   rescuers,
   onAssign,
 }) => {
-  const assignedAlerts = alerts.filter(
-    (alert) => alert.status === "ASSIGNED"
-  );
+  // Requests already sent to rescuers and accepted missions
+  const assignedAlerts = alerts.filter((alert) => {
+    const state = getAssignmentStatus(alert);
+    return state === "REQUEST_SENT" || state === "ACCEPTED";
+  });
 
-  const pendingAlerts = alerts.filter(
-    (alert) => alert.status === "ACTIVE"
-  );
+  // New SOS and rejected requests can be assigned again
+  const pendingAlerts = alerts.filter((alert) => {
+    const state = getAssignmentStatus(alert);
+
+    return (
+      alert.status === "ACTIVE" &&
+      (state === "NONE" || state === "REJECTED")
+    );
+  });
 
   const getRescuerName = (alert: SOSAlert) => {
+    const assignedTo = (alert as SOSAlert & { assignedRescuer?: string })
+      .assignedRescuer || alert.assignedTo;
+
     const rescuer = rescuers.find(
-      (r) => r.rescuerId === alert.assignedTo
+      (r) => r.rescuerId === assignedTo
     );
 
-    return rescuer?.rescuerName || alert.assignedTo || "Unknown Rescuer";
+    return rescuer?.rescuerName || assignedTo || "Waiting for rescuer";
   };
 
-  // Find nearest available rescuers for each SOS
   const getNearestRescuers = (alert: SOSAlert) => {
     if (!isValidLocation(alert.lat, alert.lng)) {
       return [];
@@ -106,6 +145,30 @@ export const AssignmentsView: FC<AssignmentsViewProps> = ({
     return `${distance.toFixed(2)} km`;
   };
 
+  const getStatusBadge = (alert: SOSAlert) => {
+    const state = getAssignmentStatus(alert);
+
+    if (state === "REQUEST_SENT") {
+      return (
+        <span className="inline-flex items-center gap-2 text-xs text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-2 rounded-lg">
+          <Send size={13} />
+          REQUEST SENT
+        </span>
+      );
+    }
+
+    if (state === "ACCEPTED") {
+      return (
+        <span className="inline-flex items-center gap-2 text-xs text-green-400 bg-green-500/10 border border-green-500/20 px-3 py-2 rounded-lg">
+          <CheckCircle size={13} />
+          ACCEPTED
+        </span>
+      );
+    }
+
+    return null;
+  };
+
   return (
     <div className="flex-1 overflow-y-auto bg-[#060913] p-6">
       <div className="max-w-6xl mx-auto">
@@ -118,12 +181,13 @@ export const AssignmentsView: FC<AssignmentsViewProps> = ({
           </h2>
 
           <p className="text-sm text-slate-400 mt-2">
-            Nearest available rescuers are prioritized. Admin has final dispatch control.
+            Assign emergency requests to online rescuers. Rescuers must accept
+            the request before a mission becomes active.
           </p>
         </div>
 
         {/* Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
 
           <div className="bg-[#0A0F1C] border border-orange-500/20 rounded-xl p-5">
             <AlertTriangle className="text-orange-400 mb-3" />
@@ -131,36 +195,53 @@ export const AssignmentsView: FC<AssignmentsViewProps> = ({
               {pendingAlerts.length}
             </p>
             <p className="text-xs text-slate-400 mt-1">
-              Pending Assignments
+              Available SOS
+            </p>
+          </div>
+
+          <div className="bg-[#0A0F1C] border border-blue-500/20 rounded-xl p-5">
+            <Send className="text-blue-400 mb-3" />
+            <p className="text-2xl font-bold text-white">
+              {
+                assignedAlerts.filter(
+                  (alert) => getAssignmentStatus(alert) === "REQUEST_SENT"
+                ).length
+              }
+            </p>
+            <p className="text-xs text-slate-400 mt-1">
+              Requests Sent
             </p>
           </div>
 
           <div className="bg-[#0A0F1C] border border-green-500/20 rounded-xl p-5">
             <CheckCircle className="text-green-400 mb-3" />
             <p className="text-2xl font-bold text-white">
-              {assignedAlerts.length}
+              {
+                assignedAlerts.filter(
+                  (alert) => getAssignmentStatus(alert) === "ACCEPTED"
+                ).length
+              }
             </p>
             <p className="text-xs text-slate-400 mt-1">
-              Assigned Emergencies
+              Accepted Missions
             </p>
           </div>
 
         </div>
 
-        {/* Assigned Emergencies */}
+        {/* Requests Sent / Accepted */}
         <div className="bg-[#0A0F1C] border border-slate-800 rounded-2xl p-5 mb-6">
 
           <h3 className="text-white font-bold mb-4">
-            Assigned Emergencies
+            Assignment Status
           </h3>
 
           {assignedAlerts.length === 0 ? (
             <p className="text-sm text-slate-500 py-6 text-center">
-              No assignments available.
+              No assignment requests sent yet.
             </p>
           ) : (
             <div className="space-y-3">
-
               {assignedAlerts.map((alert) => (
                 <div
                   key={alert.id}
@@ -181,27 +262,24 @@ export const AssignmentsView: FC<AssignmentsViewProps> = ({
                     </p>
                   </div>
 
-                  <span className="text-xs text-green-400 bg-green-500/10 border border-green-500/20 px-3 py-2 rounded-lg">
-                    ASSIGNED
-                  </span>
+                  {getStatusBadge(alert)}
                 </div>
               ))}
-
             </div>
           )}
 
         </div>
 
-        {/* Pending Emergencies */}
+        {/* Available SOS */}
         <div className="bg-[#0A0F1C] border border-slate-800 rounded-2xl p-5">
 
           <h3 className="text-white font-bold mb-4">
-            Pending Emergencies
+            Available SOS - Assign Rescuer
           </h3>
 
           {pendingAlerts.length === 0 ? (
             <p className="text-sm text-slate-500 py-6 text-center">
-              No pending emergencies.
+              No available SOS requests.
             </p>
           ) : (
             <div className="space-y-4">
@@ -209,8 +287,9 @@ export const AssignmentsView: FC<AssignmentsViewProps> = ({
               {pendingAlerts.map((alert) => {
                 const nearestRescuers = getNearestRescuers(alert);
                 const nearestRescuer = nearestRescuers[0];
-
                 const selectId = `rescuer-${alert.id}`;
+                const isRejected =
+                  getAssignmentStatus(alert) === "REJECTED";
 
                 return (
                   <div
@@ -223,9 +302,17 @@ export const AssignmentsView: FC<AssignmentsViewProps> = ({
                       {/* SOS Details */}
                       <div className="flex-1">
 
-                        <p className="text-white font-semibold">
-                          {alert.id}
-                        </p>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-white font-semibold">
+                            {alert.id}
+                          </p>
+
+                          {isRejected && (
+                            <span className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 px-2 py-1 rounded-md">
+                              REJECTED - REASSIGN
+                            </span>
+                          )}
+                        </div>
 
                         <p className="text-sm text-slate-400 mt-1">
                           {alert.message}
@@ -285,7 +372,7 @@ export const AssignmentsView: FC<AssignmentsViewProps> = ({
                           disabled={nearestRescuers.length === 0}
                           className="bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-500 text-white text-xs font-semibold px-4 py-3 rounded-lg"
                         >
-                          Dispatch
+                          {isRejected ? "Reassign" : "Dispatch"}
                         </button>
 
                       </div>

@@ -1,3 +1,4 @@
+
 const express = require('express');
 const cors = require('cors');
 const http = require('http');
@@ -9,8 +10,8 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: "*",
-    methods: ["GET", "POST"]
+    origin: '*',
+    methods: ['GET', 'POST']
   }
 });
 
@@ -30,15 +31,40 @@ const rescuers = [
 
 const rescuerLocations = {};
 
+
 // ============================================
-// RESCUER AVAILABILITY HELPER
+// RESCUER AVAILABILITY
 // ============================================
 
 function hasActiveAssignments(rescuerId) {
+  return sosData.some((entry) => {
+    const assignedId =
+      entry.assignedRescuer || entry.assignedTo;
+
+    const assignmentStatus = String(
+      entry.assignmentStatus || ''
+    ).toUpperCase();
+
+    const status = String(
+      entry.status || ''
+    ).toUpperCase();
+
+    return (
+      assignedId === rescuerId &&
+      status !== 'RESOLVED' &&
+      (
+        assignmentStatus === 'ACCEPTED' ||
+        (!entry.assignmentStatus && status === 'ASSIGNED')
+      )
+    );
+  });
+}
+
+function hasPendingRequest(rescuerId, excludedSOSId = null) {
   return sosData.some((entry) =>
-    (entry.assignedRescuer === rescuerId ||
-      entry.assignedTo === rescuerId) &&
-    String(entry.status || '').toUpperCase() !== 'RESOLVED'
+    entry.id !== excludedSOSId &&
+    entry.assignedRescuer === rescuerId &&
+    entry.assignmentStatus === 'REQUEST_SENT'
   );
 }
 
@@ -47,23 +73,57 @@ function updateRescuerAvailability(rescuerId) {
 
   if (!location) return;
 
-  const newStatus = hasActiveAssignments(rescuerId)
+  location.status = hasActiveAssignments(rescuerId)
     ? 'BUSY'
     : 'ONLINE';
 
-  location.status = newStatus;
   location.timestamp = new Date().toISOString();
 
   io.emit('rescuerLocationUpdate', location);
 
-  console.log(`Rescuer ${rescuerId} status updated: ${newStatus}`);
+  console.log(
+    `Rescuer ${rescuerId} status updated: ${location.status}`
+  );
+}
+
+// ============================================
+// SOS FINDER
+// ============================================
+
+function findSOS(sosId) {
+  let sosEntry = sosData.find(
+    (entry) => entry.id === sosId
+  );
+
+  if (sosEntry) return sosEntry;
+
+  const parts = sosId.split('-');
+
+  if (parts.length >= 5 && parts[0] === 'SOS') {
+    const latPart = parts[parts.length - 3];
+    const lonPart = parts[parts.length - 2];
+
+    const timestampPart = parts
+      .slice(1, parts.length - 3)
+      .join('-');
+
+    sosEntry = sosData.find((entry) =>
+      Number(entry.latitude).toFixed(4) === latPart &&
+      Number(entry.longitude).toFixed(4) === lonPart &&
+      entry.timestamp === timestampPart
+    );
+  }
+
+  return sosEntry;
 }
 
 // ============================================
 // ENCRYPTION
 // ============================================
 
-const SHARED_SECRET_KEY = 'sos-backend-secret-key-2026-strong';
+// Keep this key consistent with the encryption client.
+const SHARED_SECRET_KEY =
+  'sos-backend-secret-key-2026-strong';
 
 function deriveAesKey(secret) {
   return crypto.createHash('sha256').update(secret).digest();
@@ -73,7 +133,11 @@ function encryptAES256(plainText) {
   const iv = crypto.randomBytes(16);
   const key = deriveAesKey(SHARED_SECRET_KEY);
 
-  const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
+  const cipher = crypto.createCipheriv(
+    'aes-256-cbc',
+    key,
+    iv
+  );
 
   const encrypted = Buffer.concat([
     cipher.update(String(plainText), 'utf8'),
@@ -132,8 +196,6 @@ app.post('/sos', (req, res) => {
   let decrypted = false;
 
   if (encryptedData) {
-    console.log('Received encrypted SOS');
-
     const requiredFields = [
       'latitude',
       'longitude',
@@ -163,7 +225,9 @@ app.post('/sos', (req, res) => {
         decryptAES256(encryptedData.longitude)
       );
 
-      const decryptedMessage = decryptAES256(encryptedData.message);
+      const decryptedMessage = decryptAES256(
+        encryptedData.message
+      );
 
       const decryptedBattery = Number(
         decryptAES256(encryptedData.battery)
@@ -208,7 +272,7 @@ app.post('/sos', (req, res) => {
 
       if (
         typeof decryptedMessage !== 'string' ||
-        decryptedMessage.trim() === ''
+        !decryptedMessage.trim()
       ) {
         return res.status(400).json({
           success: false,
@@ -218,7 +282,7 @@ app.post('/sos', (req, res) => {
 
       if (
         typeof decryptedTimestamp !== 'string' ||
-        decryptedTimestamp.trim() === ''
+        !decryptedTimestamp.trim()
       ) {
         return res.status(400).json({
           success: false,
@@ -233,9 +297,10 @@ app.post('/sos', (req, res) => {
         message: decryptedMessage,
         battery: decryptedBattery,
         timestamp: decryptedTimestamp,
+        status: 'ACTIVE',
+        assignmentStatus: 'NONE'
       };
 
-      console.log('Decrypted SOS');
       decrypted = true;
 
     } catch (error) {
@@ -248,8 +313,6 @@ app.post('/sos', (req, res) => {
     }
 
   } else {
-    console.log('Received normal SOS');
-
     if (
       typeof latitude !== 'number' ||
       typeof longitude !== 'number' ||
@@ -269,7 +332,9 @@ app.post('/sos', (req, res) => {
       longitude,
       message,
       battery,
-      timestamp
+      timestamp,
+      status: 'ACTIVE',
+      assignmentStatus: 'NONE'
     };
   }
 
@@ -277,10 +342,10 @@ app.post('/sos', (req, res) => {
 
   io.emit('newSOS', sosEntry);
 
-  res.json({
+  return res.json({
     success: true,
     decrypted,
-    data: sosEntry,
+    data: sosEntry
   });
 });
 
@@ -318,29 +383,31 @@ app.post('/encrypt-test', (req, res) => {
     });
   }
 
-  res.json({
+  return res.json({
     id,
     encryptedData: {
       latitude: encryptAES256(latitude),
       longitude: encryptAES256(longitude),
       message: encryptAES256(message),
       battery: encryptAES256(battery),
-      timestamp: encryptAES256(timestamp),
+      timestamp: encryptAES256(timestamp)
     },
     metadata: {
       compression: 'ollama-keyword-compression',
       encryption: 'AES-256',
-      version: '1.0',
-    },
+      version: '1.0'
+    }
   });
 });
+
+
 
 // ============================================
 // GET /sos
 // ============================================
 
 app.get('/sos', (req, res) => {
-  res.json(sosData);
+  return res.json(sosData);
 });
 
 // ============================================
@@ -348,11 +415,11 @@ app.get('/sos', (req, res) => {
 // ============================================
 
 app.get('/rescuers', (req, res) => {
-  res.json(rescuers);
+  return res.json(rescuers);
 });
 
 // ============================================
-// POST /assign - ASSIGN RESCUER
+// POST /assign - SEND ASSIGNMENT REQUEST
 // ============================================
 
 app.post('/assign', (req, res) => {
@@ -364,32 +431,11 @@ app.post('/assign', (req, res) => {
   ) {
     return res.status(400).json({
       success: false,
-      error: 'sosId and rescuerId are required'
+      message: 'sosId and rescuerId are required'
     });
   }
 
-  let sosEntry = sosData.find(
-    (entry) => entry.id === sosId
-  );
-
-  if (!sosEntry) {
-    const parts = sosId.split('-');
-
-    if (parts.length >= 5 && parts[0] === 'SOS') {
-      const latPart = parts[parts.length - 3];
-      const lonPart = parts[parts.length - 2];
-
-      const timestampPart = parts
-        .slice(1, parts.length - 3)
-        .join('-');
-
-      sosEntry = sosData.find((entry) =>
-        entry.latitude.toFixed(4) === latPart &&
-        entry.longitude.toFixed(4) === lonPart &&
-        entry.timestamp === timestampPart
-      );
-    }
-  }
+  const sosEntry = findSOS(sosId);
 
   if (!sosEntry) {
     return res.status(404).json({
@@ -403,43 +449,158 @@ app.post('/assign', (req, res) => {
   ) {
     return res.status(400).json({
       success: false,
-      message: 'This emergency is already resolved'
+      message: 'Emergency already resolved'
     });
   }
 
-  const rescuerExists = rescuers.some(
-    (rescuer) => rescuer.id === rescuerId
+  const rescuer = rescuers.find(
+    (item) => item.id === rescuerId
   );
 
-  if (!rescuerExists) {
+  if (!rescuer) {
     return res.status(404).json({
       success: false,
       message: 'Rescuer not registered'
     });
   }
 
-  sosEntry.assignedRescuer = rescuerId;
-  sosEntry.status = 'ASSIGNED';
+  const location = rescuerLocations[rescuerId];
 
-  // Record the first assignment time only once.
-  if (!sosEntry.respondedAt) {
-    const responseAt = new Date();
-    const sosCreatedAt = new Date(sosEntry.timestamp).getTime();
-
-    sosEntry.respondedAt = responseAt.toISOString();
-    sosEntry.responseTimeSeconds =
-      Number.isFinite(sosCreatedAt) && responseAt.getTime() >= sosCreatedAt
-        ? Math.floor((responseAt.getTime() - sosCreatedAt) / 1000)
-        : null;
+  if (
+    !location ||
+    String(location.status || '').toUpperCase() !== 'ONLINE'
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Only ONLINE rescuers can receive requests'
+    });
   }
 
+  if (hasActiveAssignments(rescuerId)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Rescuer is already BUSY'
+    });
+  }
+
+  if (hasPendingRequest(rescuerId, sosId)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Rescuer already has a pending request'
+    });
+  }
+
+  // Send request. Rescuer remains ONLINE until accepting.
+  sosEntry.assignedRescuer = rescuerId;
+  sosEntry.assignmentStatus = 'REQUEST_SENT';
+  sosEntry.status = 'ACTIVE';
+  sosEntry.requestSentAt = new Date().toISOString();
+  sosEntry.rejectedBy = null;
+  sosEntry.rejectedAt = null;
+
+  io.emit('assignmentRequest', sosEntry);
   io.emit('sosAssigned', sosEntry);
+
+  return res.json({
+    success: true,
+    message: 'Assignment request sent successfully',
+    alert: sosEntry
+  });
+});
+
+// ============================================
+// POST /assignment-response
+// ACCEPT OR REJECT ASSIGNMENT REQUEST
+// ============================================
+
+app.post('/assignment-response', (req, res) => {
+  const { sosId, rescuerId, response } = req.body;
+
+  const normalizedResponse = String(
+    response || ''
+  ).toUpperCase();
+
+  if (
+    typeof sosId !== 'string' ||
+    typeof rescuerId !== 'string' ||
+    !['ACCEPT', 'REJECT'].includes(normalizedResponse)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'sosId, rescuerId and response (ACCEPT/REJECT) are required'
+    });
+  }
+
+  const sosEntry = findSOS(sosId);
+
+  if (!sosEntry) {
+    return res.status(404).json({
+      success: false,
+      message: 'SOS alert not found'
+    });
+  }
+
+  if (
+    sosEntry.assignedRescuer !== rescuerId ||
+    sosEntry.assignmentStatus !== 'REQUEST_SENT'
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'No pending assignment request found for this rescuer'
+    });
+  }
+
+  if (normalizedResponse === 'ACCEPT') {
+    if (hasActiveAssignments(rescuerId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Rescuer already has another active task'
+      });
+    }
+
+    sosEntry.assignmentStatus = 'ACCEPTED';
+    sosEntry.status = 'ASSIGNED';
+    sosEntry.acceptedAt = new Date().toISOString();
+
+    const responseAt = new Date();
+    const createdAt = new Date(sosEntry.timestamp).getTime();
+
+    sosEntry.respondedAt = responseAt.toISOString();
+
+    sosEntry.responseTimeSeconds =
+      Number.isFinite(createdAt) &&
+      responseAt.getTime() >= createdAt
+        ? Math.floor(
+            (responseAt.getTime() - createdAt) / 1000
+          )
+        : null;
+
+    updateRescuerAvailability(rescuerId);
+
+    io.emit('assignmentAccepted', sosEntry);
+    io.emit('sosAssigned', sosEntry);
+
+    return res.json({
+      success: true,
+      message: 'Assignment accepted successfully',
+      alert: sosEntry
+    });
+  }
+
+  // REJECT: release SOS for reassignment.
+  sosEntry.assignmentStatus = 'REJECTED';
+  sosEntry.rejectedBy = rescuerId;
+  sosEntry.rejectedAt = new Date().toISOString();
+  sosEntry.assignedRescuer = null;
+  sosEntry.status = 'ACTIVE';
 
   updateRescuerAvailability(rescuerId);
 
-  res.json({
+  io.emit('assignmentRejected', sosEntry);
+
+  return res.json({
     success: true,
-    message: 'Rescuer assigned successfully',
+    message: 'Assignment rejected. SOS is available for reassignment.',
     alert: sosEntry
   });
 });
@@ -458,28 +619,7 @@ app.post('/resolve', (req, res) => {
     });
   }
 
-  let sosEntry = sosData.find(
-    (entry) => entry.id === sosId
-  );
-
-  if (!sosEntry) {
-    const parts = sosId.split('-');
-
-    if (parts.length >= 5 && parts[0] === 'SOS') {
-      const latPart = parts[parts.length - 3];
-      const lonPart = parts[parts.length - 2];
-
-      const timestampPart = parts
-        .slice(1, parts.length - 3)
-        .join('-');
-
-      sosEntry = sosData.find((entry) =>
-        entry.latitude.toFixed(4) === latPart &&
-        entry.longitude.toFixed(4) === lonPart &&
-        entry.timestamp === timestampPart
-      );
-    }
-  }
+  const sosEntry = findSOS(sosId);
 
   if (!sosEntry) {
     return res.status(404).json({
@@ -502,6 +642,7 @@ app.post('/resolve', (req, res) => {
     sosEntry.assignedRescuer || sosEntry.assignedTo;
 
   sosEntry.status = 'RESOLVED';
+  sosEntry.assignmentStatus = 'RESOLVED';
   sosEntry.resolvedAt = new Date().toISOString();
 
   const startTime = new Date(sosEntry.timestamp).getTime();
@@ -525,8 +666,9 @@ app.post('/resolve', (req, res) => {
     updateRescuerAvailability(assignedRescuerId);
   }
 
-  res.json({
+  return res.json({
     success: true,
+    message: 'Emergency resolved successfully',
     alert: sosEntry
   });
 });
@@ -569,7 +711,9 @@ app.get('/history', (req, res) => {
             : assignedId || 'Not assigned',
           resolvedAt: entry.resolvedAt,
           duration,
-          responseTimeSeconds: Number.isFinite(entry.responseTimeSeconds)
+          responseTimeSeconds: Number.isFinite(
+            entry.responseTimeSeconds
+          )
             ? entry.responseTimeSeconds
             : null,
           message: entry.message,
@@ -579,12 +723,12 @@ app.get('/history', (req, res) => {
         };
       });
 
-    res.json(history);
+    return res.json(history);
 
   } catch (error) {
     console.error('History fetch error:', error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: 'Unable to fetch emergency history'
     });
@@ -647,11 +791,14 @@ app.post('/rescuer-location', (req, res) => {
     existingRescuer.name = name;
   }
 
+  // An accepted active task always overrides the submitted status.
   const activeAssignment = hasActiveAssignments(cleanRescuerId);
 
   const finalStatus = activeAssignment
     ? 'BUSY'
-    : (status || 'ONLINE');
+    : (String(status || '').toUpperCase() === 'OFFLINE'
+        ? 'OFFLINE'
+        : 'ONLINE');
 
   rescuerLocations[cleanRescuerId] = {
     rescuerId: cleanRescuerId,
@@ -659,7 +806,7 @@ app.post('/rescuer-location', (req, res) => {
     latitude,
     longitude,
     status: finalStatus,
-    timestamp: timestamp || new Date().toISOString(),
+    timestamp: timestamp || new Date().toISOString()
   };
 
   console.log(
@@ -671,7 +818,7 @@ app.post('/rescuer-location', (req, res) => {
     rescuerLocations[cleanRescuerId]
   );
 
-  res.json({
+  return res.json({
     success: true,
     message: 'Rescuer registered and location updated',
     location: rescuerLocations[cleanRescuerId]
@@ -683,7 +830,7 @@ app.post('/rescuer-location', (req, res) => {
 // ============================================
 
 app.get('/rescuer-locations', (req, res) => {
-  res.json(Object.values(rescuerLocations));
+  return res.json(Object.values(rescuerLocations));
 });
 
 // ============================================
@@ -693,7 +840,7 @@ app.get('/rescuer-locations', (req, res) => {
 app.use((err, req, res, next) => {
   console.error(err.stack);
 
-  res.status(500).json({
+  return res.status(500).json({
     success: false,
     error: 'Internal Server Error'
   });

@@ -1,11 +1,13 @@
 
 import { FC, Fragment, useEffect, useState } from "react";
+
 import {
   GoogleMap,
   InfoWindowF,
   MarkerF,
   useJsApiLoader,
 } from "@react-google-maps/api";
+
 import { SOSAlert, Rescuer } from "../data";
 
 declare global {
@@ -35,15 +37,11 @@ const mapContainerStyle = {
   height: "100%",
 };
 
-// Initial map position: Tamil Nadu
 const tamilNaduCenter = {
   lat: 11.1271,
   lng: 78.6569,
 };
 
-// IMPORTANT:
-// Do not access the runtime google.maps object here.
-// Google Maps API has not loaded yet at module initialization.
 const mapOptions: google.maps.MapOptions = {
   clickableIcons: false,
   fullscreenControl: false,
@@ -54,7 +52,6 @@ const mapOptions: google.maps.MapOptions = {
     mapTypeIds: ["roadmap", "hybrid"],
   },
 
-  // Satellite imagery + Google Maps labels
   mapTypeId: "hybrid",
 
   streetViewControl: true,
@@ -74,7 +71,10 @@ const isValidLocation = (lat: number, lng: number) =>
   lng <= 180 &&
   !(lat === 0 && lng === 0);
 
-// This function is called only after Google Maps has loaded.
+// ============================================
+// SOS MARKER ICON
+// ============================================
+
 const getAlertMarkerIcon = (
   status: SOSAlert["status"]
 ): google.maps.Symbol => {
@@ -91,6 +91,10 @@ const getAlertMarkerIcon = (
     strokeWeight: 2,
   };
 };
+
+// ============================================
+// MAP SECTION CANVAS
+// ============================================
 
 function MapSectionCanvas({
   alerts,
@@ -114,10 +118,23 @@ function MapSectionCanvas({
   const [addresses, setAddresses] =
     useState<Record<string, string>>({});
 
-  const [loadingAddress, setLoadingAddress] =
-    useState<string | null>(null);
+  const [loadingAddresses, setLoadingAddresses] =
+    useState<Record<string, boolean>>({});
 
-  // Handle Google Maps loading errors
+  const [addressErrors, setAddressErrors] =
+    useState<Record<string, string>>({});
+
+  const [manualNavigation, setManualNavigation] =
+    useState(false);
+
+  const userInteractingRef = {
+    current: manualNavigation,
+  };
+
+  // ============================================
+  // GOOGLE MAP ERROR HANDLING
+  // ============================================
+
   useEffect(() => {
     if (!loadError) return;
 
@@ -131,7 +148,10 @@ function MapSectionCanvas({
     );
   }, [loadError, onMapError]);
 
-  // Handle Google Maps authorization failures
+  // ============================================
+  // GOOGLE MAP AUTH FAILURE
+  // ============================================
+
   useEffect(() => {
     if (!isLoaded) return;
 
@@ -156,7 +176,10 @@ function MapSectionCanvas({
     };
   }, [isLoaded, onMapError]);
 
-  // Focus selected emergency
+  // ============================================
+  // SELECTED SOS FOCUS
+  // ============================================
+
   useEffect(() => {
     if (!map || !selectedAlert) return;
 
@@ -175,94 +198,212 @@ function MapSectionCanvas({
     });
 
     map.setZoom(17);
+
   }, [map, selectedAlert, locateRequest]);
 
-  // Convert GPS coordinates into readable address
-  const getVictimAddress = (
+  // ============================================
+  // OPENSTREETMAP REVERSE GEOCODING
+  // Same address service as Rescuer Dashboard
+  // ============================================
+
+  const getVictimAddress = async (
     alertId: string,
     lat: number,
     lng: number
   ) => {
     if (addresses[alertId]) return;
 
-    setLoadingAddress(alertId);
+    if (loadingAddresses[alertId]) return;
 
-    const geocoder = new google.maps.Geocoder();
+    if (!isValidLocation(lat, lng)) {
+      setAddresses((previous) => ({
+        ...previous,
+        [alertId]: "Invalid GPS coordinates.",
+      }));
 
-    geocoder.geocode(
-      {
-        location: { lat, lng },
-      },
-      (results, status) => {
-        setLoadingAddress((current) =>
-          current === alertId ? null : current
+      return;
+    }
+
+    setLoadingAddresses((previous) => ({
+      ...previous,
+      [alertId]: true,
+    }));
+
+    setAddressErrors((previous) => ({
+      ...previous,
+      [alertId]: "",
+    }));
+
+    try {
+      const url = new URL(
+        "https://nominatim.openstreetmap.org/reverse"
+      );
+
+      url.searchParams.set("format", "jsonv2");
+      url.searchParams.set("lat", String(lat));
+      url.searchParams.set("lon", String(lng));
+      url.searchParams.set("zoom", "18");
+      url.searchParams.set("addressdetails", "1");
+      url.searchParams.set("accept-language", "en");
+
+      const response = await fetch(url.toString(), {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+        },
+      });
+
+      if (response.status === 429) {
+        throw new Error(
+          "Address lookup limit reached. Please try again later."
         );
-
-        if (
-          status !== google.maps.GeocoderStatus.OK ||
-          !results ||
-          results.length === 0
-        ) {
-          setAddresses((previous) => ({
-            ...previous,
-            [alertId]:
-              "Address unavailable. GPS coordinates are available.",
-          }));
-          return;
-        }
-
-        const result = results[0];
-        const components = result.address_components;
-
-        const getComponent = (type: string) =>
-          components.find((item) =>
-            item.types.includes(type)
-          )?.long_name;
-
-        const houseNumber = getComponent("street_number");
-        const street = getComponent("route");
-
-        const area =
-          getComponent("sublocality_level_1") ||
-          getComponent("sublocality") ||
-          getComponent("neighborhood");
-
-        const city =
-          getComponent("locality") ||
-          getComponent("administrative_area_level_3");
-
-        const district = getComponent(
-          "administrative_area_level_2"
-        );
-
-        const state = getComponent(
-          "administrative_area_level_1"
-        );
-
-        const pincode = getComponent("postal_code");
-
-        const parts = [
-          houseNumber,
-          street,
-          area,
-          city,
-          district ? `${district} District` : undefined,
-          state,
-          pincode ? `PIN: ${pincode}` : undefined,
-        ].filter(Boolean);
-
-        setAddresses((previous) => ({
-          ...previous,
-          [alertId]:
-            parts.length > 0
-              ? parts.join(", ")
-              : result.formatted_address,
-        }));
       }
-    );
+
+      if (response.status === 403) {
+        throw new Error(
+          "OpenStreetMap access denied."
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          `Address service error: ${response.status}`
+        );
+      }
+
+      const data = await response.json();
+
+      if (!data?.address) {
+        throw new Error(
+          "No mapped address found near this GPS location."
+        );
+      }
+
+      const address = data.address;
+
+      // Street details
+      const streetNumber =
+        address.house_number || "";
+
+      const streetName =
+        address.road ||
+        address.pedestrian ||
+        address.residential ||
+        address.footway ||
+        address.path ||
+        "";
+
+      const building =
+        address.building || "";
+
+      // Area details
+      const neighbourhood =
+        address.neighbourhood ||
+        address.suburb ||
+        address.quarter ||
+        address.city_district ||
+        "";
+
+      // City / town / village
+      const locality =
+        address.city ||
+        address.town ||
+        address.village ||
+        address.municipality ||
+        address.hamlet ||
+        "";
+
+      // District
+      const district =
+        address.state_district ||
+        address.county ||
+        "";
+
+      // State and PIN
+      const state =
+        address.state || "";
+
+      const postalCode =
+        address.postcode || "";
+
+      const country =
+        address.country || "India";
+
+      const streetLine = [
+        building,
+        [streetNumber, streetName]
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      const addressParts = [
+        streetLine,
+        neighbourhood,
+        locality,
+        district ? `${district} District` : "",
+        state,
+        postalCode ? `PIN: ${postalCode}` : "",
+        country,
+      ].filter(Boolean);
+
+      const finalAddress =
+        addressParts.length > 0
+          ? addressParts.join(", ")
+          : data.display_name ||
+            "Address unavailable. GPS coordinates are available.";
+
+      console.log(
+        "[HOST DASHBOARD] VICTIM ADDRESS:",
+        finalAddress
+      );
+
+      console.log(
+        "[HOST DASHBOARD] VICTIM GPS:",
+        lat,
+        lng
+      );
+
+      setAddresses((previous) => ({
+        ...previous,
+        [alertId]: finalAddress,
+      }));
+
+    } catch (error) {
+      console.error(
+        "[HOST DASHBOARD] ADDRESS LOOKUP ERROR:",
+        error
+      );
+
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Unable to fetch victim address.";
+
+      setAddressErrors((previous) => ({
+        ...previous,
+        [alertId]: errorMessage,
+      }));
+
+      setAddresses((previous) => ({
+        ...previous,
+        [alertId]:
+          "Address unavailable. GPS coordinates are available.",
+      }));
+
+    } finally {
+      setLoadingAddresses((previous) => ({
+        ...previous,
+        [alertId]: false,
+      }));
+    }
   };
 
-  // Handle SOS marker click
+  // ============================================
+  // SOS MARKER CLICK
+  // ============================================
+
   const handleSOSMarkerClick = (alert: SOSAlert) => {
     const position = {
       lat: alert.lat,
@@ -290,7 +431,10 @@ function MapSectionCanvas({
     );
   };
 
-  // Google Maps navigation URL
+  // ============================================
+  // GOOGLE MAPS NAVIGATION
+  // ============================================
+
   const getNavigationUrl = (alert: SOSAlert) => {
     const availableRescuer = rescuers.find(
       (rescuer) =>
@@ -315,6 +459,10 @@ function MapSectionCanvas({
     )}&travelmode=driving`;
   };
 
+  // ============================================
+  // LOADING / ERROR
+  // ============================================
+
   if (loadError) {
     return (
       <MapMessage>
@@ -331,21 +479,28 @@ function MapSectionCanvas({
     );
   }
 
+  // ============================================
+  // MAIN GOOGLE MAP
+  // ============================================
+
   return (
     <GoogleMap
       mapContainerStyle={mapContainerStyle}
       center={tamilNaduCenter}
       zoom={7}
       options={mapOptions}
+      onDragStart={() => setManualNavigation(true)}
+      onZoomChanged={() => setManualNavigation(true)}
       onLoad={(loadedMap) => {
         setMap(loadedMap);
 
-        // Default view: Satellite + labels
         loadedMap.setMapTypeId("hybrid");
       }}
       onUnmount={() => setMap(null)}
     >
+
       {/* SOS LOCATIONS */}
+
       {alerts.map((alert) => {
         if (
           !isValidLocation(alert.lat, alert.lng)
@@ -364,6 +519,7 @@ function MapSectionCanvas({
 
         return (
           <Fragment key={alert.id}>
+
             <MarkerF
               position={position}
               icon={getAlertMarkerIcon(alert.status)}
@@ -380,7 +536,8 @@ function MapSectionCanvas({
                   setOpenInfoWindow(null)
                 }
               >
-                <div className="max-w-[260px] p-1 text-slate-900">
+                <div className="max-w-[280px] p-1 text-slate-900">
+
                   <h3 className="font-bold text-base">
                     {alert.victimName}
                   </h3>
@@ -398,16 +555,23 @@ function MapSectionCanvas({
                   </p>
 
                   <div className="mt-3 border-t pt-2">
+
                     <p className="text-xs font-bold">
                       VICTIM ADDRESS
                     </p>
 
-                    <p className="mt-1 text-sm">
-                      {loadingAddress === alert.id
+                    <p className="mt-1 text-sm leading-relaxed">
+                      {loadingAddresses[alert.id]
                         ? "Fetching address..."
                         : addresses[alert.id] ||
                           "Getting location address..."}
                     </p>
+
+                    {addressErrors[alert.id] && (
+                      <p className="mt-1 text-xs text-red-600">
+                        {addressErrors[alert.id]}
+                      </p>
+                    )}
 
                     <p className="mt-2 text-xs">
                       GPS: {alert.lat.toFixed(6)},{" "}
@@ -422,15 +586,18 @@ function MapSectionCanvas({
                     >
                       Navigate to Victim
                     </a>
+
                   </div>
                 </div>
               </InfoWindowF>
             )}
+
           </Fragment>
         );
       })}
 
       {/* RESCUER LIVE LOCATIONS */}
+
       {rescuers.map((rescuer) => {
         if (
           !isValidLocation(
@@ -452,6 +619,7 @@ function MapSectionCanvas({
 
         return (
           <Fragment key={rescuer.rescuerId}>
+
             <MarkerF
               position={position}
               title={rescuer.rescuerName}
@@ -474,6 +642,7 @@ function MapSectionCanvas({
                 }
               >
                 <div className="p-1 text-slate-900">
+
                   <h3 className="font-bold">
                     {rescuer.rescuerName}
                   </h3>
@@ -484,17 +653,23 @@ function MapSectionCanvas({
                     {rescuer.latitude.toFixed(6)},{" "}
                     {rescuer.longitude.toFixed(6)}
                   </p>
+
                 </div>
               </InfoWindowF>
             )}
+
           </Fragment>
         );
       })}
+
     </GoogleMap>
   );
 }
 
-// Loading / error message
+// ============================================
+// LOADING / ERROR MESSAGE
+// ============================================
+
 function MapMessage({
   children,
 }: {
@@ -510,7 +685,10 @@ function MapMessage({
   );
 }
 
-// Main Map Section
+// ============================================
+// MAIN MAP SECTION
+// ============================================
+
 export const MapSection: FC<MapSectionProps> = (props) => {
   const [mapError, setMapError] =
     useState<string | null>(null);
@@ -535,6 +713,7 @@ export const MapSection: FC<MapSectionProps> = (props) => {
 
   return (
     <div className="flex-1 relative overflow-hidden rounded-xl">
+
       {!apiKey ? (
         <MapMessage>
           Google Maps API key is not configured.
@@ -550,6 +729,7 @@ export const MapSection: FC<MapSectionProps> = (props) => {
           onMapError={setMapError}
         />
       )}
+
     </div>
   );
 };

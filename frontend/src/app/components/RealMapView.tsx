@@ -1,5 +1,5 @@
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import {
   GoogleMap,
@@ -41,20 +41,30 @@ const isValidLocation = (lat: number, lng: number) =>
   lng <= 81.5;
 
 // ============================================
-// AUTOMATIC MAP FOCUS
+// AUTOMATIC SOS FOCUS
 // ============================================
 
 function MapFocus({
   alerts,
   activeAlertId,
   map,
+  userInteractingRef,
 }: {
   alerts: SOSAlert[];
   activeAlertId: string | null;
   map: google.maps.Map | null;
+  userInteractingRef: React.MutableRefObject<boolean>;
 }) {
+  const lastFocusedAlertRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!map || !activeAlertId) return;
+
+    // Stop automatic focus after manual map navigation
+    if (userInteractingRef.current) return;
+
+    // Avoid repeatedly focusing the same alert
+    if (lastFocusedAlertRef.current === activeAlertId) return;
 
     const alert = alerts.find(
       (item) => item.id === activeAlertId
@@ -71,13 +81,16 @@ function MapFocus({
       return;
     }
 
+    lastFocusedAlertRef.current = activeAlertId;
+
     map.panTo({
       lat: alert.location.lat,
       lng: alert.location.lng,
     });
 
     map.setZoom(17);
-  }, [map, alerts, activeAlertId]);
+
+  }, [map, alerts, activeAlertId, userInteractingRef]);
 
   return null;
 }
@@ -106,6 +119,15 @@ export function RealMapView({
 
   const [showRescuerInfo, setShowRescuerInfo] =
     useState(false);
+
+  const [manualNavigation, setManualNavigation] =
+    useState(false);
+
+  // Remembers whether the user manually moved the map
+  const userInteractingRef = useRef(false);
+
+  // Prevent duplicate address requests for the same alert
+  const addressRequestsRef = useRef<Set<string>>(new Set());
 
   const apiKey =
     import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim();
@@ -139,19 +161,29 @@ export function RealMapView({
       : null;
 
   // ============================================
-  // AUTOMATIC FOCUS ON RESCUER GPS
+  // MANUAL MAP NAVIGATION
   // ============================================
 
-  useEffect(() => {
+  const handleMapInteraction = () => {
+    userInteractingRef.current = true;
+    setManualNavigation(true);
+  };
+
+  // ============================================
+  // MY LOCATION BUTTON
+  // ============================================
+
+  const goToMyLocation = () => {
     if (!map || !validRescuerLocation) return;
+
+    // Keep manual mode enabled so future GPS updates
+    // do not automatically move the map again.
+    userInteractingRef.current = true;
+    setManualNavigation(true);
 
     map.panTo(validRescuerLocation);
     map.setZoom(19);
-  }, [
-    map,
-    rescuerLocation?.latitude,
-    rescuerLocation?.longitude,
-  ]);
+  };
 
   // ============================================
   // NAVIGATION TO VICTIM
@@ -296,9 +328,23 @@ export function RealMapView({
     setSelectedAlert(alert);
     onMarkerClick(alert.id);
 
+    // Explicitly move to selected SOS location
+    if (map) {
+      map.panTo({
+        lat: alert.location.lat,
+        lng: alert.location.lng,
+      });
+
+      map.setZoom(17);
+    }
+
     // Use cached address if already fetched
     if (addresses[alert.id]) return;
 
+    // Prevent duplicate requests
+    if (addressRequestsRef.current.has(alert.id)) return;
+
+    addressRequestsRef.current.add(alert.id);
     setLoadingAddress(true);
 
     try {
@@ -354,7 +400,6 @@ export function RealMapView({
 
       const address = data.address;
 
-      // Street details
       const streetNumber =
         address.house_number || "";
 
@@ -369,7 +414,6 @@ export function RealMapView({
       const building =
         address.building || "";
 
-      // Area details
       const neighbourhood =
         address.neighbourhood ||
         address.suburb ||
@@ -377,7 +421,6 @@ export function RealMapView({
         address.city_district ||
         "";
 
-      // City / town / village
       const locality =
         address.city ||
         address.town ||
@@ -386,7 +429,6 @@ export function RealMapView({
         address.hamlet ||
         "";
 
-      // District / State / PIN
       const district =
         address.state_district ||
         address.county ||
@@ -401,7 +443,6 @@ export function RealMapView({
       const country =
         address.country || "India";
 
-      // Build street address
       const streetLine = [
         building,
         [streetNumber, streetName]
@@ -460,6 +501,7 @@ export function RealMapView({
       }));
 
     } finally {
+      addressRequestsRef.current.delete(alert.id);
       setLoadingAddress(false);
     }
   };
@@ -473,12 +515,20 @@ export function RealMapView({
 
       <GoogleMap
         mapContainerStyle={mapContainerStyle}
-        center={
-          validRescuerLocation ||
-          TAMIL_NADU_CENTER
-        }
+
+        // IMPORTANT:
+        // Keep center constant. Never bind it to live GPS.
+        center={TAMIL_NADU_CENTER}
+
         zoom={validRescuerLocation ? 19 : 7}
         options={mapOptions}
+
+        // Manual drag pauses automatic movement
+        onDragStart={handleMapInteraction}
+
+        // Manual zoom also pauses automatic movement
+        onZoomChanged={handleMapInteraction}
+
         onLoad={(loadedMap) => {
           setMap(loadedMap);
 
@@ -486,11 +536,13 @@ export function RealMapView({
             google.maps.MapTypeId.HYBRID
           );
 
+          // Initial GPS focus only once when map loads
           if (validRescuerLocation) {
             loadedMap.panTo(validRescuerLocation);
             loadedMap.setZoom(19);
           }
         }}
+
         onUnmount={() => setMap(null)}
       >
 
@@ -498,6 +550,7 @@ export function RealMapView({
           alerts={validAlerts}
           activeAlertId={activeAlertId}
           map={map}
+          userInteractingRef={userInteractingRef}
         />
 
         {/* RESCUER LIVE GPS LOCATION */}
@@ -646,6 +699,25 @@ export function RealMapView({
         )}
 
       </GoogleMap>
+
+      {/* MY LOCATION BUTTON */}
+
+      <button
+        type="button"
+        onClick={goToMyLocation}
+        disabled={!validRescuerLocation}
+        className="absolute top-4 left-4 z-20 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        📍 My Location
+      </button>
+
+      {/* MANUAL NAVIGATION STATUS */}
+
+      {manualNavigation && (
+        <div className="absolute top-16 left-4 z-20 rounded-md bg-slate-950/90 px-3 py-2 text-xs text-white shadow-lg">
+          Manual map navigation
+        </div>
+      )}
 
       {/* OPENSTREETMAP ATTRIBUTION */}
 
