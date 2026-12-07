@@ -8,7 +8,6 @@ import {
   User,
   Phone,
   Radio,
-  LockKeyhole,
   Crosshair,
 } from "lucide-react";
 import { ArsLogo } from "./ArsLogo";
@@ -22,9 +21,21 @@ export const Login = () => {
   const handleLogin = (e: FormEvent) => {
     e.preventDefault();
 
-    if (name.trim() && phone.trim()) {
-      navigate("/dashboard");
+    const adminName = name.trim();
+    const adminPhone = phone.trim();
+
+    if (!adminName || !adminPhone) {
+      return;
     }
+
+    // Save Admin Name for Dashboard Header
+    localStorage.setItem("adminName", adminName);
+
+    // Save Admin Phone
+    localStorage.setItem("adminPhone", adminPhone);
+
+    // Navigate to Dashboard
+    navigate("/dashboard");
   };
 
   return (
@@ -72,6 +83,7 @@ export const Login = () => {
             {/* Authentication label */}
             <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-blue-500/20 bg-blue-500/10 px-4 py-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-blue-400 shadow-[0_0_10px_#3b82f6]" />
+
               <span className="text-[10px] font-bold tracking-[0.16em] text-blue-400">
                 COMMAND AUTHENTICATION
               </span>
@@ -89,6 +101,7 @@ export const Login = () => {
             {/* Network status */}
             <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-slate-700/70 bg-[#10192A] px-4 py-2">
               <span className="h-2 w-2 rounded-full bg-blue-500 shadow-[0_0_12px_#3b82f6]" />
+
               <span className="text-[10px] font-bold tracking-wider text-slate-300">
                 ARS NETWORK READY
               </span>
@@ -166,6 +179,7 @@ export const Login = () => {
               className="group flex h-[52px] w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-blue-700 via-blue-600 to-blue-500 text-[14px] font-extrabold tracking-wide text-white shadow-[0_8px_30px_rgba(37,99,235,0.28)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_35px_rgba(37,99,235,0.42)] focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 focus:ring-offset-[#0B1222]"
             >
               ACCESS COMMAND CENTER
+
               <ArrowRight
                 size={19}
                 className="transition-transform group-hover:translate-x-1"
@@ -179,6 +193,7 @@ export const Login = () => {
 
             <div className="flex items-center gap-2">
               <ShieldCheck size={14} className="text-slate-500" />
+
               <span className="text-[10px] text-slate-400">
                 ARS Response Network
               </span>
@@ -186,6 +201,7 @@ export const Login = () => {
 
             <div className="flex items-center gap-2">
               <Activity size={14} className="text-slate-500" />
+
               <span className="text-[10px] text-slate-400">
                 v2.4.1
               </span>
@@ -197,6 +213,7 @@ export const Login = () => {
 
         {/* Bottom platform label */}
         <div className="mx-auto mt-5 flex w-fit items-center gap-3 rounded-full border border-slate-700/50 bg-[#10192A]/80 px-5 py-2.5">
+
           <Radio size={12} className="text-blue-400" />
 
           <span className="text-[10px] font-bold tracking-[0.16em] text-slate-500">
@@ -204,6 +221,7 @@ export const Login = () => {
           </span>
 
           <Crosshair size={12} className="text-blue-400" />
+
         </div>
 
       </section>

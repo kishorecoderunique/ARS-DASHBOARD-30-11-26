@@ -3,13 +3,23 @@ import { BackendSOSData, SOSAlert } from '../data/mockData';
 import { transformBackendData } from '../utils/sosUtils';
 
 // Backend API Configuration
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
-const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:5000';
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+
+const WS_BASE_URL =
+  import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:5000';
 
 export interface Rescuer {
   id: string;
   name: string;
   phone: string;
+}
+
+export interface RescuerProfile {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
 }
 
 export type AssignmentResponse = 'ACCEPT' | 'REJECT';
@@ -321,5 +331,76 @@ export async function authenticateRescuer(
   } catch (error) {
     console.error('Error authenticating rescuer:', error);
     return false;
+  }
+}
+
+// ============================================
+// RESCUER PROFILE API
+// ============================================
+
+/**
+ * Fetch a rescuer's profile from the backend.
+ */
+export async function fetchRescuerProfile(
+  rescuerId: string
+): Promise<RescuerProfile | null> {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/rescuers/${encodeURIComponent(rescuerId)}/profile`
+    );
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      throw new Error(
+        errorData?.message || 'Failed to fetch rescuer profile'
+      );
+    }
+
+    const data = await response.json();
+
+    return data.profile as RescuerProfile;
+  } catch (error) {
+    console.error('Error fetching rescuer profile:', error);
+    return null;
+  }
+}
+
+/**
+ * Save or update a rescuer's email address.
+ */
+export async function updateRescuerEmail(
+  rescuerId: string,
+  email: string,
+  name: string,
+  phone: string
+): Promise<RescuerProfile | null> {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/rescuers/${encodeURIComponent(rescuerId)}/profile`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email,
+          name,
+          phone,
+        }),
+      }
+    );
+
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      throw new Error(
+        data?.message || 'Failed to update rescuer email'
+      );
+    }
+
+    return data.profile as RescuerProfile;
+  } catch (error) {
+    console.error('Error updating rescuer email:', error);
+    return null;
   }
 }

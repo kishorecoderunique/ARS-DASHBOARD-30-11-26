@@ -2,7 +2,7 @@
 import { FC, useState, useEffect } from "react";
 
 import { Sidebar } from "./Sidebar";
-import { TopHeader } from "./TopHeader";
+import { TopHeader, type HostNotification } from "./TopHeader";
 import { MapSection } from "./MapSection";
 import { RightPanel } from "./RightPanel";
 import { BottomAnalytics } from "./BottomAnalytics";
@@ -28,10 +28,6 @@ type AssignmentState =
   | "REJECTED"
   | "RESOLVED";
 
-type AlertWithAssignment = SOSAlert & {
-  assignmentStatus?: AssignmentState;
-};
-
 interface SOSNotification {
   id: string;
   message: string;
@@ -44,14 +40,27 @@ export const Dashboard: FC = () => {
   const [rescuers, setRescuers] = useState<Rescuer[]>([]);
   const [history, setHistory] = useState<HistoryLog[]>([]);
 
-  const [selectedAlert, setSelectedAlert] = useState<SOSAlert | null>(null);
+  const [selectedAlert, setSelectedAlert] =
+    useState<SOSAlert | null>(null);
+
+  const [selectedRescuer, setSelectedRescuer] =
+    useState<Rescuer | null>(null);
+
+  const [mapSearchLocation, setMapSearchLocation] =
+    useState("");
+
   const [locateRequest, setLocateRequest] = useState(0);
 
   const [backendStatus, setBackendStatus] =
     useState<BackendStatus>("DISCONNECTED");
 
+  // Existing SOS popup
   const [notification, setNotification] =
     useState<SOSNotification | null>(null);
+
+  // Notification bell list
+  const [notifications, setNotifications] =
+    useState<HostNotification[]>([]);
 
   // ============================================
   // FETCH DASHBOARD DATA
@@ -62,13 +71,17 @@ export const Dashboard: FC = () => {
 
     const fetchDashboardData = async () => {
       try {
-        const [sosRes, rescuerRes, locationRes, historyRes] =
-          await Promise.all([
-            fetch(`${BACKEND_API}/sos`),
-            fetch(`${BACKEND_API}/rescuers`),
-            fetch(`${BACKEND_API}/rescuer-locations`),
-            fetch(`${BACKEND_API}/history`),
-          ]);
+        const [
+          sosRes,
+          rescuerRes,
+          locationRes,
+          historyRes,
+        ] = await Promise.all([
+          fetch(`${BACKEND_API}/sos`),
+          fetch(`${BACKEND_API}/rescuers`),
+          fetch(`${BACKEND_API}/rescuer-locations`),
+          fetch(`${BACKEND_API}/history`),
+        ]);
 
         if (
           !sosRes.ok ||
@@ -86,100 +99,130 @@ export const Dashboard: FC = () => {
 
         if (!isMounted) return;
 
-        const formattedAlerts: SOSAlert[] = Array.isArray(sosData)
-          ? sosData.map((sos: any) => {
-              const rawStatus = String(
-                sos.status || ""
-              ).toUpperCase();
+        // ============================================
+        // FORMAT SOS ALERTS
+        // ============================================
 
-              let assignmentStatus: AssignmentState =
-                String(sos.assignmentStatus || "NONE").toUpperCase() as AssignmentState;
+        const formattedAlerts: SOSAlert[] =
+          Array.isArray(sosData)
+            ? sosData.map((sos: any) => {
+                const rawStatus = String(
+                  sos.status || ""
+                ).toUpperCase();
 
-              // Support older backend records
-              if (
-                assignmentStatus === "NONE" &&
-                rawStatus === "ASSIGNED"
-              ) {
-                assignmentStatus = "ACCEPTED";
-              }
+                let assignmentStatus: AssignmentState =
+                  String(
+                    sos.assignmentStatus || "NONE"
+                  ).toUpperCase() as AssignmentState;
 
-              if (rawStatus === "RESOLVED") {
-                assignmentStatus = "RESOLVED";
-              }
+                // Support older backend records
+                if (
+                  assignmentStatus === "NONE" &&
+                  rawStatus === "ASSIGNED"
+                ) {
+                  assignmentStatus = "ACCEPTED";
+                }
 
-              const assignedRescuer =
-                sos.assignedRescuer || sos.assignedTo;
+                if (rawStatus === "RESOLVED") {
+                  assignmentStatus = "RESOLVED";
+                }
 
-              const status: SOSAlert["status"] =
-                assignmentStatus === "RESOLVED"
-                  ? "RESOLVED"
-                  : assignmentStatus === "ACCEPTED"
-                  ? "ASSIGNED"
-                  : "ACTIVE";
+                const assignedRescuer =
+                  sos.assignedRescuer || sos.assignedTo;
 
-              const formattedAlert = {
-                id: sos.id,
-                victimName: "Emergency Victim",
-                message: sos.message,
-                battery: sos.battery,
-                timestamp: sos.timestamp,
-                lat: sos.latitude,
-                lng: sos.longitude,
-                severity:
-                  sos.battery <= 20
-                    ? "CRITICAL"
-                    : sos.battery <= 50
-                    ? "HIGH"
-                    : "MEDIUM",
-                status,
-                assignedTo:
-                  assignmentStatus === "REQUEST_SENT" ||
-                  assignmentStatus === "ACCEPTED"
-                    ? assignedRescuer
-                    : undefined,
-                assignmentStatus,
-              };
+                const status: SOSAlert["status"] =
+                  assignmentStatus === "RESOLVED"
+                    ? "RESOLVED"
+                    : assignmentStatus === "ACCEPTED"
+                    ? "ASSIGNED"
+                    : "ACTIVE";
 
-              return formattedAlert as SOSAlert;
-            })
-          : [];
+                const formattedAlert = {
+                  id: sos.id,
+                  victimName: "Emergency Victim",
+                  message: sos.message,
+                  battery: sos.battery,
+                  timestamp: sos.timestamp,
+                  lat: sos.latitude,
+                  lng: sos.longitude,
+
+                  severity:
+                    sos.battery <= 20
+                      ? "CRITICAL"
+                      : sos.battery <= 50
+                      ? "HIGH"
+                      : "MEDIUM",
+
+                  status,
+
+                  assignedTo:
+                    assignmentStatus === "REQUEST_SENT" ||
+                    assignmentStatus === "ACCEPTED"
+                      ? assignedRescuer
+                      : undefined,
+
+                  assignmentStatus,
+                };
+
+                return formattedAlert as SOSAlert;
+              })
+            : [];
+
+        // ============================================
+        // FORMAT RESCUER DATA
+        // ============================================
 
         const locations = Array.isArray(locationData)
           ? locationData
           : [];
 
-        const formattedRescuers: Rescuer[] = Array.isArray(rescuerData)
-          ? rescuerData.map((rescuer: any) => {
-              const liveLocation = locations.find(
-                (location: any) =>
-                  location.rescuerId === rescuer.id
-              );
+        const formattedRescuers: Rescuer[] =
+          Array.isArray(rescuerData)
+            ? rescuerData.map((rescuer: any) => {
+                const liveLocation = locations.find(
+                  (location: any) =>
+                    String(location.rescuerId) ===
+                    String(rescuer.id)
+                );
 
-              const rawStatus = String(
-                liveLocation?.status || "OFFLINE"
-              ).toUpperCase();
+                const rawStatus = String(
+                  liveLocation?.status || "OFFLINE"
+                ).toUpperCase();
 
-              const status: Rescuer["status"] =
-                rawStatus === "ONLINE"
-                  ? "ONLINE"
-                  : rawStatus === "BUSY"
-                  ? "BUSY"
-                  : "OFFLINE";
+                const status: Rescuer["status"] =
+                  rawStatus === "ONLINE"
+                    ? "ONLINE"
+                    : rawStatus === "BUSY"
+                    ? "BUSY"
+                    : "OFFLINE";
 
-              return {
-                rescuerId: rescuer.id,
-                rescuerName:
-                  liveLocation?.rescuerName || rescuer.name,
-                latitude: liveLocation?.latitude ?? 0,
-                longitude: liveLocation?.longitude ?? 0,
-                status,
-              };
-            })
-          : [];
+                return {
+                  rescuerId: rescuer.id,
+
+                  rescuerName:
+                    liveLocation?.rescuerName ||
+                    rescuer.name,
+
+                  latitude:
+                    liveLocation?.latitude ?? 0,
+
+                  longitude:
+                    liveLocation?.longitude ?? 0,
+
+                  status,
+                };
+              })
+            : [];
 
         setAlerts(formattedAlerts);
         setRescuers(formattedRescuers);
-        setHistory(Array.isArray(historyData) ? historyData : []);
+
+        setHistory(
+          Array.isArray(historyData)
+            ? historyData
+            : []
+        );
+
         setBackendStatus("CONNECTED");
 
       } catch (error) {
@@ -211,26 +254,30 @@ export const Dashboard: FC = () => {
   useEffect(() => {
     const handleNewSOS = (sosData: any) => {
       const newAlert = {
-        id: sosData.id,
+        id: String(sosData.id),
         victimName: "Emergency Victim",
         message: sosData.message,
         battery: sosData.battery,
         timestamp: sosData.timestamp,
         lat: sosData.latitude,
         lng: sosData.longitude,
+
         severity:
           sosData.battery <= 20
             ? "CRITICAL"
             : sosData.battery <= 50
             ? "HIGH"
             : "MEDIUM",
+
         status: "ACTIVE" as SOSAlert["status"],
+
         assignmentStatus: "NONE" as AssignmentState,
       } as SOSAlert;
 
+      // Add new SOS without duplicates
       setAlerts((previous) => {
         const alreadyExists = previous.some(
-          (alert) => alert.id === newAlert.id
+          (alert) => String(alert.id) === String(newAlert.id)
         );
 
         if (alreadyExists) return previous;
@@ -238,33 +285,46 @@ export const Dashboard: FC = () => {
         return [newAlert, ...previous];
       });
 
-      setNotification((previous) => {
-        if (previous?.id === String(sosData.id)) {
-          return previous;
-        }
+      // Existing popup notification
+      setNotification({
+        id: String(sosData.id),
+        message:
+          sosData.message ||
+          "A new emergency has been reported.",
+      });
 
-        return {
+      // Notification bell list
+      setNotifications((previous) => [
+        {
           id: String(sosData.id),
           message:
             sosData.message ||
             "A new emergency has been reported.",
-        };
-      });
+          timestamp: sosData.timestamp,
+        },
+        ...previous.filter(
+          (item) =>
+            String(item.id) !== String(sosData.id)
+        ),
+      ].slice(0, 30));
     };
 
     const handleRescuerUpdate = (rescuerData: any) => {
       setRescuers((previous) => {
         const updatedRescuer: Rescuer = {
-          rescuerId: rescuerData.rescuerId,
+          rescuerId: String(rescuerData.rescuerId),
           rescuerName: rescuerData.rescuerName,
-          latitude: rescuerData.latitude,
-          longitude: rescuerData.longitude,
-          status: rescuerData.status || "ONLINE",
+          latitude: Number(rescuerData.latitude),
+          longitude: Number(rescuerData.longitude),
+          status: String(
+            rescuerData.status || "ONLINE"
+          ).toUpperCase() as Rescuer["status"],
         };
 
         const existingIndex = previous.findIndex(
           (rescuer) =>
-            rescuer.rescuerId === updatedRescuer.rescuerId
+            String(rescuer.rescuerId) ===
+            String(updatedRescuer.rescuerId)
         );
 
         if (existingIndex >= 0) {
@@ -278,30 +338,76 @@ export const Dashboard: FC = () => {
     };
 
     socket.on("newSOS", handleNewSOS);
-    socket.on("rescuerLocationUpdate", handleRescuerUpdate);
+
+    socket.on(
+      "rescuerLocationUpdate",
+      handleRescuerUpdate
+    );
 
     return () => {
       socket.off("newSOS", handleNewSOS);
-      socket.off("rescuerLocationUpdate", handleRescuerUpdate);
+
+      socket.off(
+        "rescuerLocationUpdate",
+        handleRescuerUpdate
+      );
     };
   }, []);
 
   // ============================================
-  // OPEN NEW EMERGENCY NOTIFICATION
+  // SELECT SOS FROM SEARCH / NOTIFICATION
+  // ============================================
+
+  const handleSelectAlert = (alert: SOSAlert) => {
+    setSelectedAlert(alert);
+    setSelectedRescuer(null);
+    setMapSearchLocation("");
+    setActiveTab("Dashboard");
+    setLocateRequest((previous) => previous + 1);
+  };
+
+  // ============================================
+  // SELECT RESCUER FROM SEARCH
+  // ============================================
+
+  const handleSelectRescuer = (rescuer: Rescuer) => {
+    setSelectedRescuer(rescuer);
+    setSelectedAlert(null);
+    setMapSearchLocation("");
+    setActiveTab("Dashboard");
+    setLocateRequest((previous) => previous + 1);
+  };
+
+  // ============================================
+  // SEARCH LOCATION
+  // ============================================
+
+  const handleSearchLocation = (location: string) => {
+    setSelectedAlert(null);
+    setSelectedRescuer(null);
+    setMapSearchLocation(location);
+    setActiveTab("Dashboard");
+    setLocateRequest((previous) => previous + 1);
+  };
+
+  // ============================================
+  // OPEN NEW EMERGENCY POPUP
   // ============================================
 
   const handleViewNotification = () => {
     if (!notification) return;
 
     const alert = alerts.find(
-      (item) => item.id === notification.id
+      (item) =>
+        String(item.id) === String(notification.id)
     );
 
     if (alert) {
-      setSelectedAlert(alert);
+      handleSelectAlert(alert);
+    } else {
+      setActiveTab("Live Emergencies");
     }
 
-    setActiveTab("Live Emergencies");
     setNotification(null);
   };
 
@@ -314,27 +420,31 @@ export const Dashboard: FC = () => {
     rescuerId: string
   ) => {
     try {
-      const response = await fetch(`${BACKEND_API}/assign`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          sosId: alertId,
-          rescuerId,
-        }),
-      });
+      const response = await fetch(
+        `${BACKEND_API}/assign`,
+        {
+          method: "POST",
+
+          headers: {
+            "Content-Type": "application/json",
+          },
+
+          body: JSON.stringify({
+            sosId: alertId,
+            rescuerId,
+          }),
+        }
+      );
 
       const result = await response.json();
 
       if (!response.ok || !result.success) {
         throw new Error(
-          result.message || "Unable to send assignment request"
+          result.message ||
+          "Unable to send assignment request"
         );
       }
 
-      // IMPORTANT:
-      // Dispatch means REQUEST_SENT, NOT ACCEPTED or RESOLVED.
       setAlerts((previous) =>
         previous.map((alert) =>
           alert.id === alertId
@@ -371,21 +481,27 @@ export const Dashboard: FC = () => {
 
   const handleResolve = async (alertId: string) => {
     try {
-      const response = await fetch(`${BACKEND_API}/resolve`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          sosId: alertId,
-        }),
-      });
+      const response = await fetch(
+        `${BACKEND_API}/resolve`,
+        {
+          method: "POST",
+
+          headers: {
+            "Content-Type": "application/json",
+          },
+
+          body: JSON.stringify({
+            sosId: alertId,
+          }),
+        }
+      );
 
       const result = await response.json();
 
       if (!response.ok || !result.success) {
         throw new Error(
-          result.message || "Failed to resolve emergency"
+          result.message ||
+          "Failed to resolve emergency"
         );
       }
 
@@ -405,7 +521,9 @@ export const Dashboard: FC = () => {
         previous?.id === alertId ? null : previous
       );
 
-      window.alert("Emergency resolved successfully!");
+      window.alert(
+        "Emergency resolved successfully!"
+      );
 
     } catch (error) {
       console.error("Resolve error:", error);
@@ -429,6 +547,17 @@ export const Dashboard: FC = () => {
   ).length;
 
   // ============================================
+  // REAL-TIME ONLINE RESCUER COUNT
+  // ONLINE + BUSY
+  // ============================================
+
+  const onlineRescuerCount = rescuers.filter(
+    (rescuer) =>
+      rescuer.status === "ONLINE" ||
+      rescuer.status === "BUSY"
+  ).length;
+
+  // ============================================
   // DASHBOARD CONTENT
   // ============================================
 
@@ -438,11 +567,14 @@ export const Dashboard: FC = () => {
         return (
           <div className="flex-1 flex overflow-hidden relative">
             <main className="flex-1 relative flex flex-col">
+
               <MapSection
                 alerts={alerts}
                 rescuers={rescuers}
                 selectedAlert={selectedAlert}
                 locateRequest={locateRequest}
+                selectedRescuer={selectedRescuer}
+                searchLocation={mapSearchLocation}
               />
 
               <BottomAnalytics
@@ -450,6 +582,7 @@ export const Dashboard: FC = () => {
                 rescuers={rescuers}
                 history={history}
               />
+
             </main>
 
             <RightPanel
@@ -458,8 +591,7 @@ export const Dashboard: FC = () => {
               selectedAlert={selectedAlert}
               onSelectAlert={setSelectedAlert}
               onLocateAlert={(alert) => {
-                setSelectedAlert(alert);
-                setLocateRequest((request) => request + 1);
+                handleSelectAlert(alert);
               }}
               onAssign={handleAssign}
               onResolve={handleResolve}
@@ -472,16 +604,16 @@ export const Dashboard: FC = () => {
           <LiveEmergencies
             alerts={alerts}
             onLocate={(alert) => {
-              setSelectedAlert(alert);
-              setActiveTab("Dashboard");
-              setLocateRequest((request) => request + 1);
+              handleSelectAlert(alert);
             }}
             onSelect={setSelectedAlert}
           />
         );
 
       case "Rescuers":
-        return <RescuersView rescuers={rescuers} />;
+        return (
+          <RescuersView rescuers={rescuers} />
+        );
 
       case "Assignments":
         return (
@@ -535,18 +667,34 @@ export const Dashboard: FC = () => {
       />
 
       <div className="flex-1 flex flex-col relative min-w-0">
-        <TopHeader />
+
+        {/* HEADER WITH SEARCH AND NOTIFICATIONS */}
+        <TopHeader
+          onlineCount={onlineRescuerCount}
+          rescuers={rescuers}
+          alerts={alerts}
+          notifications={notifications}
+          onSelectRescuer={handleSelectRescuer}
+          onSelectAlert={handleSelectAlert}
+          onSearchLocation={handleSearchLocation}
+          onClearNotifications={() =>
+            setNotifications([])
+          }
+        />
+
         {renderContent()}
       </div>
 
-      {/* NEW SOS NOTIFICATION */}
+      {/* NEW SOS POPUP NOTIFICATION */}
       {notification && (
         <div className="fixed top-5 right-5 z-[9999] w-[340px] max-w-[calc(100vw-32px)]">
+
           <div className="rounded-xl border border-red-500/40 bg-[#15121a] shadow-2xl shadow-red-950/40 overflow-hidden">
 
             <div className="h-1 bg-red-500" />
 
             <div className="p-4">
+
               <div className="flex items-start gap-3">
 
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-400">
@@ -554,18 +702,23 @@ export const Dashboard: FC = () => {
                 </div>
 
                 <div className="min-w-0 flex-1">
+
                   <div className="flex items-center justify-between gap-2">
+
                     <p className="font-bold text-red-400">
                       NEW SOS ALERT
                     </p>
 
                     <button
-                      onClick={() => setNotification(null)}
+                      onClick={() =>
+                        setNotification(null)
+                      }
                       className="text-slate-400 hover:text-white text-xl leading-none"
                       aria-label="Close notification"
                     >
                       ×
                     </button>
+
                   </div>
 
                   <p className="mt-1 text-sm text-white font-semibold">
@@ -575,6 +728,7 @@ export const Dashboard: FC = () => {
                   <p className="mt-1 text-sm text-slate-400 break-words">
                     {notification.message}
                   </p>
+
                 </div>
               </div>
 
@@ -584,6 +738,7 @@ export const Dashboard: FC = () => {
               >
                 View Emergency
               </button>
+
             </div>
           </div>
         </div>

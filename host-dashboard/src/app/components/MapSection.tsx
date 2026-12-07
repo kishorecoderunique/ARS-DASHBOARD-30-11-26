@@ -21,6 +21,8 @@ interface MapSectionProps {
   rescuers: Rescuer[];
   selectedAlert: SOSAlert | null;
   locateRequest: number;
+  selectedRescuer: Rescuer | null;
+  searchLocation: string;
 }
 
 interface MapSectionCanvasProps extends MapSectionProps {
@@ -93,6 +95,30 @@ const getAlertMarkerIcon = (
 };
 
 // ============================================
+// RESCUER MARKER ICON
+// ============================================
+
+const getRescuerMarkerIcon = (
+  status: Rescuer["status"]
+): google.maps.Symbol => {
+  const color =
+    status === "BUSY"
+      ? "#f59e0b"
+      : status === "ONLINE"
+      ? "#3b82f6"
+      : "#94a3b8";
+
+  return {
+    path: google.maps.SymbolPath.CIRCLE,
+    fillColor: color,
+    fillOpacity: 1,
+    scale: 9,
+    strokeColor: "#ffffff",
+    strokeWeight: 2,
+  };
+};
+
+// ============================================
 // MAP SECTION CANVAS
 // ============================================
 
@@ -101,6 +127,8 @@ function MapSectionCanvas({
   rescuers,
   selectedAlert,
   locateRequest,
+  selectedRescuer,
+  searchLocation,
   apiKey,
   onMapError,
 }: MapSectionCanvasProps) {
@@ -123,13 +151,6 @@ function MapSectionCanvas({
 
   const [addressErrors, setAddressErrors] =
     useState<Record<string, string>>({});
-
-  const [manualNavigation, setManualNavigation] =
-    useState(false);
-
-  const userInteractingRef = {
-    current: manualNavigation,
-  };
 
   // ============================================
   // GOOGLE MAP ERROR HANDLING
@@ -189,21 +210,126 @@ function MapSectionCanvas({
         selectedAlert.lng
       )
     ) {
+      window.alert(
+        "This SOS does not have valid GPS coordinates."
+      );
       return;
     }
 
-    map.panTo({
+    const position = {
       lat: selectedAlert.lat,
       lng: selectedAlert.lng,
-    });
+    };
 
+    map.panTo(position);
     map.setZoom(17);
 
+    setOpenInfoWindow({
+      type: "sos",
+      id: selectedAlert.id,
+    });
   }, [map, selectedAlert, locateRequest]);
 
   // ============================================
+  // SELECTED RESCUER FOCUS
+  // ============================================
+
+  useEffect(() => {
+    if (!map || !selectedRescuer) return;
+
+    if (
+      !isValidLocation(
+        selectedRescuer.latitude,
+        selectedRescuer.longitude
+      )
+    ) {
+      window.alert(
+        "This rescuer does not have a valid GPS location."
+      );
+      return;
+    }
+
+    const position = {
+      lat: selectedRescuer.latitude,
+      lng: selectedRescuer.longitude,
+    };
+
+    map.panTo(position);
+    map.setZoom(17);
+
+    setOpenInfoWindow({
+      type: "rescuer",
+      id: selectedRescuer.rescuerId,
+    });
+  }, [map, selectedRescuer, locateRequest]);
+
+  // ============================================
+  // GOOGLE MAP LOCATION SEARCH
+  // ============================================
+
+  useEffect(() => {
+    if (!map || !searchLocation.trim()) return;
+
+    if (!window.google?.maps?.Geocoder) {
+      console.error(
+        "[ARS Map] Google Maps Geocoder is unavailable."
+      );
+
+      window.alert(
+        "Location search is unavailable. Check Google Maps API access."
+      );
+
+      return;
+    }
+
+    const geocoder = new window.google.maps.Geocoder();
+
+    geocoder.geocode(
+      {
+        address: searchLocation,
+        componentRestrictions: {
+          country: "IN",
+        },
+      },
+      (results, status) => {
+        if (
+          status === "OK" &&
+          results &&
+          results.length > 0
+        ) {
+          const location =
+            results[0].geometry.location;
+
+          map.panTo({
+            lat: location.lat(),
+            lng: location.lng(),
+          });
+
+          map.setZoom(15);
+
+          setOpenInfoWindow(null);
+
+          console.log(
+            "[ARS Map] Location found:",
+            results[0].formatted_address
+          );
+
+        } else {
+          console.error(
+            "[ARS Map] Location search failed:",
+            status
+          );
+
+          window.alert(
+            `Location not found: ${searchLocation}. Please try another location.`
+          );
+        }
+      }
+    );
+  }, [map, searchLocation, locateRequest]);
+
+  // ============================================
   // OPENSTREETMAP REVERSE GEOCODING
-  // Same address service as Rescuer Dashboard
   // ============================================
 
   const getVictimAddress = async (
@@ -281,7 +407,6 @@ function MapSectionCanvas({
 
       const address = data.address;
 
-      // Street details
       const streetNumber =
         address.house_number || "";
 
@@ -296,7 +421,6 @@ function MapSectionCanvas({
       const building =
         address.building || "";
 
-      // Area details
       const neighbourhood =
         address.neighbourhood ||
         address.suburb ||
@@ -304,7 +428,6 @@ function MapSectionCanvas({
         address.city_district ||
         "";
 
-      // City / town / village
       const locality =
         address.city ||
         address.town ||
@@ -313,13 +436,11 @@ function MapSectionCanvas({
         address.hamlet ||
         "";
 
-      // District
       const district =
         address.state_district ||
         address.county ||
         "";
 
-      // State and PIN
       const state =
         address.state || "";
 
@@ -432,6 +553,36 @@ function MapSectionCanvas({
   };
 
   // ============================================
+  // RESCUER MARKER CLICK
+  // ============================================
+
+  const handleRescuerMarkerClick = (
+    rescuer: Rescuer
+  ) => {
+    const position = {
+      lat: rescuer.latitude,
+      lng: rescuer.longitude,
+    };
+
+    if (
+      !isValidLocation(
+        position.lat,
+        position.lng
+      )
+    ) {
+      return;
+    }
+
+    setOpenInfoWindow({
+      type: "rescuer",
+      id: rescuer.rescuerId,
+    });
+
+    map?.panTo(position);
+    map?.setZoom(17);
+  };
+
+  // ============================================
   // GOOGLE MAPS NAVIGATION
   // ============================================
 
@@ -489,11 +640,8 @@ function MapSectionCanvas({
       center={tamilNaduCenter}
       zoom={7}
       options={mapOptions}
-      onDragStart={() => setManualNavigation(true)}
-      onZoomChanged={() => setManualNavigation(true)}
       onLoad={(loadedMap) => {
         setMap(loadedMap);
-
         loadedMap.setMapTypeId("hybrid");
       }}
       onUnmount={() => setMap(null)}
@@ -622,16 +770,11 @@ function MapSectionCanvas({
 
             <MarkerF
               position={position}
+              icon={getRescuerMarkerIcon(rescuer.status)}
               title={rescuer.rescuerName}
-              onClick={() => {
-                setOpenInfoWindow({
-                  type: "rescuer",
-                  id: rescuer.rescuerId,
-                });
-
-                map?.panTo(position);
-                map?.setZoom(16);
-              }}
+              onClick={() =>
+                handleRescuerMarkerClick(rescuer)
+              }
             />
 
             {infoWindowIsOpen && (
@@ -647,7 +790,13 @@ function MapSectionCanvas({
                     {rescuer.rescuerName}
                   </h3>
 
-                  <p>Status: {rescuer.status}</p>
+                  <p>
+                    Rescuer ID: {rescuer.rescuerId}
+                  </p>
+
+                  <p>
+                    Status: {rescuer.status}
+                  </p>
 
                   <p className="text-xs">
                     {rescuer.latitude.toFixed(6)},{" "}

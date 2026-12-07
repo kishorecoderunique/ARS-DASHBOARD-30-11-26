@@ -21,6 +21,10 @@ import {
   Route,
   Radio,
   UserCheck,
+  Mail,
+  UserRound,
+  X,
+  Save,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
@@ -30,6 +34,8 @@ import appIcon from '../../imports/app_icon.png';
 import {
   fetchSOSData,
   fetchRescuers,
+  fetchRescuerProfile,
+  updateRescuerEmail,
   respondToAssignment,
   resolveAlert,
   Rescuer,
@@ -410,10 +416,6 @@ function AcceptedTaskCard({
   );
 }
 
-// ============================================
-// MAIN DASHBOARD
-// ============================================
-
 export function Dashboard() {
   const [alerts, setAlerts] = useState<SOSAlert[]>([]);
   const [rescuers, setRescuers] = useState<Rescuer[]>([]);
@@ -436,7 +438,13 @@ export function Dashboard() {
   const [processingIds, setProcessingIds] =
     useState<string[]>([]);
 
-  const { user, logout } = useAuth();
+  // Rescuer profile state
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [emailDraft, setEmailDraft] = useState('');
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [emailSaving, setEmailSaving] = useState(false);
+
+  const { user, logout, updateEmail } = useAuth();
   const navigate = useNavigate();
 
   const CURRENT_RESCUER_ID = user?.id || 'rescuer_1';
@@ -450,6 +458,84 @@ export function Dashboard() {
   const handleLogout = () => {
     logout();
     navigate('/login');
+  };
+
+  // ============================================
+  // OPEN RESCUER PROFILE
+  // ============================================
+
+  const handleOpenProfile = async () => {
+    if (!user) {
+      window.alert('Rescuer login information not found.');
+      return;
+    }
+
+    setEmailDraft(user.email || '');
+    setProfileOpen(true);
+    setProfileLoading(true);
+
+    try {
+      const profile = await fetchRescuerProfile(user.id);
+
+      if (profile) {
+        setEmailDraft(profile.email || '');
+
+        if (profile.email) {
+          updateEmail(profile.email);
+        }
+      }
+    } catch (error) {
+      console.error('Unable to load rescuer profile:', error);
+    } finally {
+      setProfileLoading(false);
+    }
+  };
+
+  // ============================================
+  // SAVE RESCUER EMAIL
+  // ============================================
+
+  const handleSaveEmail = async () => {
+    const email = emailDraft.trim();
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      window.alert('Please enter a valid email address.');
+      return;
+    }
+
+    if (!user) {
+      window.alert('Rescuer login information not found.');
+      return;
+    }
+
+    setEmailSaving(true);
+
+    try {
+      const savedProfile = await updateRescuerEmail(
+        user.id,
+        email,
+        user.name,
+        user.phone
+      );
+
+      if (!savedProfile) {
+        window.alert(
+          'Unable to save email. Please check the backend connection and try again.'
+        );
+        return;
+      }
+
+      updateEmail(savedProfile.email);
+      setEmailDraft(savedProfile.email);
+      setProfileOpen(false);
+
+      window.alert('Email address saved successfully.');
+    } catch (error) {
+      console.error('Unable to save rescuer email:', error);
+      window.alert('Unable to save email. Please try again.');
+    } finally {
+      setEmailSaving(false);
+    }
   };
 
   // ============================================
@@ -763,7 +849,6 @@ export function Dashboard() {
         (alert) => alert.status === 'Resolved'
       );
     } else if (activeFilter === 'Incoming') {
-      // SOS requests not currently assigned to a rescuer.
       filtered = filtered.filter((alert) => {
         const state = getAssignmentStatus(alert);
 
@@ -776,14 +861,12 @@ export function Dashboard() {
         );
       });
     } else if (activeFilter === 'Assigned') {
-      // Only requests dispatched to the logged-in rescuer.
       filtered = filtered.filter(
         (alert) =>
           alert.assignedRescuer === CURRENT_RESCUER_ID &&
           getAssignmentStatus(alert) === 'REQUEST_SENT'
       );
     } else {
-      // Accepted missions assigned to the logged-in rescuer.
       filtered = filtered.filter(
         (alert) =>
           alert.assignedRescuer === CURRENT_RESCUER_ID &&
@@ -846,66 +929,58 @@ export function Dashboard() {
     <div className="flex flex-col h-screen bg-[#0b1120] text-slate-200 overflow-hidden font-sans">
 
       {/* HEADER */}
-      <header className="flex-none bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between z-20 shadow-md">
-        <div className="flex items-center gap-4 min-w-0">
+      <header className="flex-none h-16 bg-slate-900 border-b border-slate-800 flex items-center justify-between px-4 md:px-6 z-30">
 
-          <div className="hidden sm:flex items-center gap-3">
-            <div className="w-10 h-10 bg-slate-950 rounded-full flex items-center justify-center border border-slate-700/50 shadow-md overflow-hidden">
-              <img src={appIcon} alt="ARS Icon" className="w-full h-full object-cover" />
-            </div>
-
-            <div>
-              <h1 className="text-lg font-bold text-white tracking-tight leading-tight">
-                ARS Control
-              </h1>
-
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-bold uppercase">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Live
-                </span>
-
-                <span className="flex items-center gap-1 text-slate-500 text-[10px]">
-                  <RefreshCw className="w-3 h-3" />
-                  Refreshing every 5s
-                </span>
-              </div>
-            </div>
+        {/* LEFT SIDE */}
+        <div className="flex items-center gap-4">
+          <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-600/20 border border-blue-500/30">
+            <ShieldAlert className="w-6 h-6 text-blue-400" />
           </div>
 
-          {/* DESKTOP MAIN TABS */}
-          <div className="hidden lg:flex items-center gap-3 ml-4">
-            <div className="flex p-1 bg-slate-950 rounded-lg border border-slate-800">
-              <button
-                onClick={() => setActiveTab('Active')}
-                className={`px-4 py-2 text-sm font-semibold rounded-md flex items-center gap-2 ${
-                  activeTab === 'Active'
-                    ? 'bg-slate-800 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Activity className="w-4 h-4" />
-                Active Missions
-              </button>
+          <div>
+            <h1 className="text-lg font-bold text-white tracking-wide">
+              ARS <span className="text-blue-400">RESCUER</span>
+            </h1>
+            <p className="text-[10px] text-slate-500 font-semibold tracking-widest">
+              ALERT RESCUE SYSTEM
+            </p>
+          </div>
 
-              <button
-                onClick={() => setActiveTab('History')}
-                className={`px-4 py-2 text-sm font-semibold rounded-md flex items-center gap-2 ${
-                  activeTab === 'History'
-                    ? 'bg-slate-800 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <History className="w-4 h-4" />
-                History
-              </button>
-            </div>
+          <div className="hidden lg:flex items-center gap-2 ml-8 border-l border-slate-700 pl-6">
+            <button
+              onClick={() => setActiveTab('Active')}
+              className={`px-4 py-2 text-sm font-semibold rounded-md flex items-center gap-2 ${
+                activeTab === 'Active'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Activity className="w-4 h-4" />
+              Active Missions
+            </button>
+
+            <button
+              onClick={() => setActiveTab('History')}
+              className={`px-4 py-2 text-sm font-semibold rounded-md flex items-center gap-2 ${
+                activeTab === 'History'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <History className="w-4 h-4" />
+              History
+            </button>
           </div>
         </div>
 
         {/* USER DETAILS */}
         <div className="flex items-center gap-3">
-          <div className="hidden md:flex flex-col items-end border-r border-slate-700 pr-4">
+          <button
+            type="button"
+            onClick={handleOpenProfile}
+            className="hidden md:flex flex-col items-end border-r border-slate-700 pr-4 hover:opacity-80 transition-opacity"
+            title="View Rescuer Profile"
+          >
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-white">
                 {user?.name}
@@ -917,7 +992,10 @@ export function Dashboard() {
             <span className="text-xs text-slate-400 font-mono">
               {user?.phone}
             </span>
-          </div>
+            <span className="text-[9px] text-blue-400">
+              VIEW PROFILE
+            </span>
+          </button>
 
           <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-bold ${
             connectionStatus === 'connected'
@@ -960,6 +1038,141 @@ export function Dashboard() {
           </div>
         </div>
       </header>
+
+      {/* RESCUER PROFILE MODAL */}
+      <AnimatePresence>
+        {profileOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+            onClick={() => setProfileOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.96 }}
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#10192B] p-6 shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="rescuer-profile-title"
+            >
+              <div className="mb-6 flex items-center justify-between">
+                <div>
+                  <h2
+                    id="rescuer-profile-title"
+                    className="text-xl font-bold text-white"
+                  >
+                    Rescuer Profile
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Your personal information
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen(false)}
+                  className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  aria-label="Close profile"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                <div className="flex items-center gap-3 rounded-xl border border-slate-700 bg-slate-900/70 p-4">
+                  <UserRound className="text-blue-400" size={22} />
+                  <div>
+                    <p className="text-[10px] font-bold text-slate-500">
+                      FULL NAME
+                    </p>
+                    <p className="mt-1 text-sm font-semibold text-white">
+                      {user?.name || 'Not available'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
+                  <p className="text-[10px] font-bold text-slate-500">
+                    RESCUER ID
+                  </p>
+                  <p className="mt-1 font-mono text-sm text-white">
+                    {user?.id || 'Not available'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
+                  <p className="text-[10px] font-bold text-slate-500">
+                    PHONE NUMBER
+                  </p>
+                  <p className="mt-1 text-sm text-white">
+                    {user?.phone || 'Not available'}
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="rescuer-profile-email"
+                    className="mb-2 flex items-center gap-2 text-[10px] font-bold text-slate-400"
+                  >
+                    <Mail size={14} className="text-blue-400" />
+                    EMAIL ADDRESS
+                  </label>
+
+                  <input
+                    id="rescuer-profile-email"
+                    type="email"
+                    autoComplete="email"
+                    value={emailDraft}
+                    onChange={(event) => setEmailDraft(event.target.value)}
+                    disabled={profileLoading || emailSaving}
+                    placeholder={
+                      profileLoading
+                        ? 'Loading saved email...'
+                        : 'Enter your email address'
+                    }
+                    className="h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-sm text-white outline-none placeholder:text-slate-600 focus:border-blue-500 disabled:opacity-60"
+                  />
+
+                  {profileLoading && (
+                    <p className="mt-2 flex items-center gap-2 text-xs text-slate-400">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Loading profile...
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-6 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen(false)}
+                  className="flex-1 rounded-xl border border-slate-700 py-3 text-sm font-semibold text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveEmail}
+                  disabled={profileLoading || emailSaving}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {emailSaving ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Save size={16} />
+                  )}
+                  {emailSaving ? 'Saving...' : 'Save Email'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* MOBILE MAIN TABS */}
       <div className="lg:hidden flex-none flex gap-2 bg-slate-900 border-b border-slate-800 p-2">

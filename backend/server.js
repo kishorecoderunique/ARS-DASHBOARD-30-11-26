@@ -3,6 +3,8 @@ const express = require('express');
 const cors = require('cors');
 const http = require('http');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { Server } = require('socket.io');
 
 const app = express();
@@ -11,7 +13,7 @@ const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
     origin: '*',
-    methods: ['GET', 'POST']
+    methods: ['GET', 'POST', 'PUT']
   }
 });
 
@@ -22,15 +24,49 @@ app.use(express.json());
 // IN-MEMORY STORAGE
 // ============================================
 
+// No demo SOS records.
 const sosData = [];
 
-const rescuers = [
-  { id: 'rescuer_1', name: 'Rescuer One', phone: '555-0101' },
-  { id: 'rescuer_2', name: 'Rescuer Two', phone: '555-0102' }
-];
+// Only real rescuers are registered here.
+const rescuers = [];
 
+// Live locations of registered rescuers.
 const rescuerLocations = {};
 
+// ============================================
+// RESCUER PROFILE STORAGE
+// ============================================
+
+const PROFILE_FILE = path.join(
+  __dirname,
+  'rescuerProfiles.json'
+);
+
+let rescuerProfiles = {};
+
+try {
+  if (fs.existsSync(PROFILE_FILE)) {
+    const savedProfiles = fs.readFileSync(
+      PROFILE_FILE,
+      'utf8'
+    );
+
+    rescuerProfiles = savedProfiles.trim()
+      ? JSON.parse(savedProfiles)
+      : {};
+  }
+} catch (error) {
+  console.error('Error loading rescuer profiles:', error);
+  rescuerProfiles = {};
+}
+
+function saveRescuerProfiles() {
+  fs.writeFileSync(
+    PROFILE_FILE,
+    JSON.stringify(rescuerProfiles, null, 2),
+    'utf8'
+  );
+}
 
 // ============================================
 // RESCUER AVAILABILITY
@@ -121,7 +157,6 @@ function findSOS(sosId) {
 // ENCRYPTION
 // ============================================
 
-// Keep this key consistent with the encryption client.
 const SHARED_SECRET_KEY =
   'sos-backend-secret-key-2026-strong';
 
@@ -400,8 +435,6 @@ app.post('/encrypt-test', (req, res) => {
   });
 });
 
-
-
 // ============================================
 // GET /sos
 // ============================================
@@ -412,10 +445,134 @@ app.get('/sos', (req, res) => {
 
 // ============================================
 // GET /rescuers
+// ONLY REAL REGISTERED RESCUERS
 // ============================================
 
 app.get('/rescuers', (req, res) => {
   return res.json(rescuers);
+});
+
+// ============================================
+// GET RESCUER PROFILE
+// ============================================
+
+app.get('/rescuers/:rescuerId/profile', (req, res) => {
+  const { rescuerId } = req.params;
+
+  const rescuer = rescuers.find(
+    (item) => item.id === rescuerId
+  );
+
+  if (!rescuer) {
+    return res.status(404).json({
+      success: false,
+      message: 'Rescuer not found'
+    });
+  }
+
+  const savedProfile = rescuerProfiles[rescuerId] || {};
+
+  return res.json({
+    success: true,
+    profile: {
+      id: rescuer.id,
+      name: rescuer.name,
+      phone: rescuer.phone,
+      email: savedProfile.email || ''
+    }
+  });
+});
+
+// ============================================
+// PUT RESCUER PROFILE - SAVE EMAIL
+// ============================================
+
+app.put('/rescuers/:rescuerId/profile', (req, res) => {
+  const { rescuerId } = req.params;
+  const { email, name, phone } = req.body;
+
+  if (
+    typeof rescuerId !== 'string' ||
+    !rescuerId.trim()
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Valid rescuer ID is required'
+    });
+  }
+
+  if (
+    typeof email !== 'string' ||
+    !email.trim()
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Email address is required'
+    });
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  if (!emailRegex.test(cleanEmail)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid email address'
+    });
+  }
+
+  let rescuer = rescuers.find(
+    (item) => item.id === rescuerId
+  );
+
+  if (!rescuer) {
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      typeof phone !== 'string' ||
+      !phone.trim()
+    ) {
+      return res.status(404).json({
+        success: false,
+        message: 'Rescuer not found. Name and phone are required.'
+      });
+    }
+
+    rescuer = {
+      id: rescuerId,
+      name: name.trim(),
+      phone: phone.trim()
+    };
+
+    rescuers.push(rescuer);
+  }
+
+  rescuerProfiles[rescuerId] = {
+    email: cleanEmail,
+    updatedAt: new Date().toISOString()
+  };
+
+  try {
+    saveRescuerProfiles();
+
+    return res.json({
+      success: true,
+      message: 'Rescuer profile updated successfully',
+      profile: {
+        id: rescuer.id,
+        name: rescuer.name,
+        phone: rescuer.phone,
+        email: cleanEmail
+      }
+    });
+  } catch (error) {
+    console.error('Profile save error:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to save rescuer profile'
+    });
+  }
 });
 
 // ============================================
@@ -490,7 +647,6 @@ app.post('/assign', (req, res) => {
     });
   }
 
-  // Send request. Rescuer remains ONLINE until accepting.
   sosEntry.assignedRescuer = rescuerId;
   sosEntry.assignmentStatus = 'REQUEST_SENT';
   sosEntry.status = 'ACTIVE';
@@ -615,7 +771,7 @@ app.post('/resolve', (req, res) => {
   if (typeof sosId !== 'string') {
     return res.status(400).json({
       success: false,
-      error: 'sosId is required'
+      message: 'sosId is required'
     });
   }
 
@@ -737,7 +893,7 @@ app.get('/history', (req, res) => {
 
 // ============================================
 // POST /rescuer-location
-// REGISTER RESCUER + UPDATE LIVE LOCATION
+// REGISTER REAL RESCUER + UPDATE LIVE LOCATION
 // ============================================
 
 app.post('/rescuer-location', (req, res) => {
@@ -769,7 +925,10 @@ app.post('/rescuer-location', (req, res) => {
   }
 
   const cleanRescuerId = rescuerId.trim();
-  const name = rescuerName || 'Unknown Rescuer';
+  const name =
+    typeof rescuerName === 'string' && rescuerName.trim()
+      ? rescuerName.trim()
+      : 'Unknown Rescuer';
 
   let existingRescuer = rescuers.find(
     (rescuer) => rescuer.id === cleanRescuerId
@@ -791,14 +950,15 @@ app.post('/rescuer-location', (req, res) => {
     existingRescuer.name = name;
   }
 
-  // An accepted active task always overrides the submitted status.
   const activeAssignment = hasActiveAssignments(cleanRescuerId);
 
   const finalStatus = activeAssignment
     ? 'BUSY'
-    : (String(status || '').toUpperCase() === 'OFFLINE'
-        ? 'OFFLINE'
-        : 'ONLINE');
+    : (
+        String(status || '').toUpperCase() === 'OFFLINE'
+          ? 'OFFLINE'
+          : 'ONLINE'
+      );
 
   rescuerLocations[cleanRescuerId] = {
     rescuerId: cleanRescuerId,
